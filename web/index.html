@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LumenKey — AI Chat</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: #1e1e2e;
+            color: #cdd6f4;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        .chat-container {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: 800px;
+            height: 100vh;
+            max-height: 900px;
+            background-color: #181825;
+            border-radius: 12px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+            overflow: hidden;
+        }
+
+        /* Область ответа (сверху) */
+        .response-area {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            scroll-behavior: smooth;
+        }
+
+        /* Стилизация скроллбара */
+        .response-area::-webkit-scrollbar {
+            width: 8px;
+        }
+        .response-area::-webkit-scrollbar-track {
+            background: #181825;
+        }
+        .response-area::-webkit-scrollbar-thumb {
+            background: #313244;
+            border-radius: 4px;
+        }
+        .response-area::-webkit-scrollbar-thumb:hover {
+            background: #45475a;
+        }
+
+        .message {
+            padding: 12px 16px;
+            border-radius: 8px;
+            line-height: 1.5;
+            font-size: 15px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .message.user {
+            background-color: #313244;
+            align-self: flex-end;
+            max-width: 80%;
+            border-bottom-right-radius: 2px;
+        }
+
+        .message.ai {
+            background-color: #89b4fa;
+            color: #1e1e2e;
+            align-self: flex-start;
+            max-width: 80%;
+            border-bottom-left-radius: 2px;
+        }
+
+        .message.error {
+            background-color: #f38ba8;
+            color: #1e1e2e;
+            align-self: center;
+            font-weight: 500;
+            border-radius: 8px;
+        }
+
+        .spinner-container {
+            display: flex;
+            justify-content: flex-start;
+            padding: 8px 0;
+        }
+
+        .spinner {
+            width: 20px;
+            height: 20px;
+            border: 3px solid #45475a;
+            border-top-color: #89b4fa;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Область запроса (снизу) */
+        .input-area {
+            padding: 16px 20px;
+            background-color: #11111b;
+            border-top: 1px solid #313244;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .api-key-input {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .api-key-input input {
+            width: 100%;
+            background-color: #1e1e2e;
+            border: 1px solid #313244;
+            border-radius: 8px;
+            padding: 10px 12px;
+            color: #cdd6f4;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .api-key-input input:focus {
+            border-color: #89b4fa;
+        }
+
+        .prompt-input {
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+        }
+
+        .prompt-input textarea {
+            flex-grow: 1;
+            background-color: #1e1e2e;
+            border: 1px solid #313244;
+            border-radius: 8px;
+            padding: 12px;
+            color: #cdd6f4;
+            font-size: 15px;
+            font-family: inherit;
+            resize: none;
+            outline: none;
+            min-height: 50px;
+            max-height: 150px;
+            transition: border-color 0.2s;
+        }
+
+        .prompt-input textarea:focus {
+            border-color: #89b4fa;
+        }
+
+        .send-btn {
+            background-color: #89b4fa;
+            color: #1e1e2e;
+            border: none;
+            border-radius: 8px;
+            padding: 12px 24px;
+            font-weight: 600;
+            font-size: 15px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            white-space: nowrap;
+        }
+
+        .send-btn:hover:not(:disabled) {
+            background-color: #a6c8ff;
+        }
+
+        .send-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status-label {
+            font-size: 12px;
+            color: #6c7086;
+            text-align: right;
+            margin-top: -4px;
+            height: 16px;
+        }
+    </style>
+</head>
+<body>
+    <div class="chat-container">
+        <!-- Область ответа -->
+        <div class="response-area" id="responseArea">
+            <!-- Сообщения будут добавляться сюда -->
+        </div>
+
+        <!-- Область запроса -->
+        <div class="input-area">
+            <div class="api-key-input">
+                <input type="password" id="apiKey" placeholder="DeepSeek API Key (sk-...)" autocomplete="off">
+            </div>
+            <div class="prompt-input">
+                <textarea id="prompt" placeholder="Введите ваш запрос... (Enter для отправки)" rows="2"></textarea>
+                <button class="send-btn" id="sendBtn">Отправить</button>
+            </div>
+            <div class="status-label" id="statusLabel"></div>
+        </div>
+    </div>
+
+    <script>
+        const responseArea = document.getElementById('responseArea');
+        const apiKeyInput = document.getElementById('apiKey');
+        const promptInput = document.getElementById('prompt');
+        const sendBtn = document.getElementById('sendBtn');
+        const statusLabel = document.getElementById('statusLabel');
+
+        let isPolling = false;
+
+        // Автоскролл вниз
+        function scrollToBottom() {
+            responseArea.scrollTop = responseArea.scrollHeight;
+        }
+
+        // Добавление сообщения в чат
+        function appendMessage(text, type) {
+            const msgDiv = document.createElement('div');
+            msgDiv.classList.add('message', type);
+            msgDiv.textContent = text;
+            responseArea.appendChild(msgDiv);
+            scrollToBottom();
+            return msgDiv;
+        }
+
+        // Добавление спиннера
+        function showSpinner() {
+            const container = document.createElement('div');
+            container.classList.add('spinner-container');
+            container.id = 'spinner';
+            const spinner = document.createElement('div');
+            spinner.classList.add('spinner');
+            container.appendChild(spinner);
+            responseArea.appendChild(container);
+            scrollToBottom();
+        }
+
+        function hideSpinner() {
+            const spinner = document.getElementById('spinner');
+            if (spinner) spinner.remove();
+        }
+
+        // Блокировка/разблокировка UI
+        function setLoading(loading) {
+            sendBtn.disabled = loading;
+            promptInput.disabled = loading;
+            if (!loading) {
+                statusLabel.textContent = '';
+            }
+        }
+
+        // Основная функция отправки
+        async function sendPrompt() {
+            const apiKey = apiKeyInput.value.trim();
+            const prompt = promptInput.value.trim();
+
+            if (!apiKey) {
+                appendMessage('Ошибка: Введите API-ключ.', 'error');
+                return;
+            }
+            if (!prompt) {
+                appendMessage('Ошибка: Введите запрос.', 'error');
+                return;
+            }
+
+            // Добавляем сообщение пользователя
+            appendMessage(prompt, 'user');
+            promptInput.value = '';
+            setLoading(true);
+            statusLabel.textContent = 'Отправка запроса...';
+
+            try {
+                // 1. Отправка POST /api/generate
+                const response = await fetch('/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: prompt, api_key: apiKey })
+                });
+
+                if (!response.ok) {
+                    const errData = await response.json();
+                    throw new Error(errData.error || 'Ошибка сервера при создании задачи');
+                }
+
+                const data = await response.json();
+                const taskId = data.task_id;
+
+                statusLabel.textContent = `Задача создана: ${taskId.substring(0, 8)}... Ожидание ответа...`;
+                showSpinner();
+                isPolling = true;
+
+                // 2. Поллинг GET /api/status/{task_id}
+                await pollStatus(taskId);
+
+            } catch (err) {
+                hideSpinner();
+                appendMessage(`Ошибка: ${err.message}`, 'error');
+                setLoading(false);
+                isPolling = false;
+            }
+        }
+
+        // Функция поллинга
+        function pollStatus(taskId) {
+            return new Promise((resolve, reject) => {
+                const interval = setInterval(async () => {
+                    if (!isPolling) {
+                        clearInterval(interval);
+                        return; // прерываем, если пользователь сбросил
+                    }
+                    try {
+                        const res = await fetch(`/api/status/${taskId}`);
+                        if (!res.ok) throw new Error('Ошибка сервера при проверке статуса');
+
+                        const data = await res.json();
+
+                        if (data.status === 'done') {
+                            clearInterval(interval);
+                            hideSpinner();
+                            appendMessage(data.data || '(пустой ответ)', 'ai');
+                            setLoading(false);
+                            isPolling = false;
+                            resolve();
+                        } else if (data.status === 'error') {
+                            clearInterval(interval);
+                            hideSpinner();
+                            appendMessage(`Ошибка обработки: ${data.error || 'неизвестная ошибка'}`, 'error');
+                            setLoading(false);
+                            isPolling = false;
+                            resolve();
+                        } else {
+                            // Статус pending, продолжаем поллинг
+                            statusLabel.textContent = 'Ожидание ответа от ИИ...';
+                        }
+                    } catch (err) {
+                        clearInterval(interval);
+                        hideSpinner();
+                        appendMessage(`Ошибка при поллинге: ${err.message}`, 'error');
+                        setLoading(false);
+                        isPolling = false;
+                        reject(err);
+                    }
+                }, 1500); // Каждые 1.5 секунды
+            });
+        }
+
+        // Обработчики событий
+        sendBtn.addEventListener('click', sendPrompt);
+        
+        // Отправка по Enter (Shift+Enter для новой строки)
+        promptInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendPrompt();
+            }
+        });
+
+        // Автоматический ресайз textarea
+        promptInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+    </script>
+</body>
+</html>

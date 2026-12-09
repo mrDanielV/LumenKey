@@ -1,0 +1,109 @@
+// Package server содержит HTTP-роутер и хендлеры API.
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+
+	"lumenkey/internal/config"
+	"lumenkey/internal/producer"
+	"lumenkey/internal/store"
+)
+
+// NewRouter собирает HTTP-роутер с маршрутами API и раздачей статики.
+func NewRouter(store store.TaskStore, prod *producer.Producer, cfg *config.Config) http.Handler {
+	r := chi.NewRouter()
+
+	r.Use(middleware.Logger)
+
+	// API-маршруты объявлены раньше статики — они приоритетнее.
+	r.Post("/api/generate", handleGenerate(store, prod, cfg))
+	r.Get("/api/status/{task_id}", handleStatus(store))
+
+	// Раздача статики из пути, указанного в конфиге; "/" отдаёт index.html.
+	staticHandler := http.FileServer(http.Dir(cfg.GetServer().StaticDir))
+	r.Handle("/*", staticHandler)
+
+	return r
+}
+
+// generateRequest — тело запроса POST /api/generate.
+type generateRequest struct {
+	Prompt string `json:"prompt"`
+	APIKey string `json:"api_key"`
+}
+
+// generateResponse — тело ответа 202 Accepted.
+type generateResponse struct {
+	TaskID string `json:"task_id"`
+}
+
+// handleGenerate обрабатывает POST /api/generate.
+func handleGenerate(store store.TaskStore, prod *producer.Producer, cfg *config.Config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req generateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		if req.APIKey == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "api_key is required"})
+			return
+		}
+		if req.Prompt == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+			return
+		}
+
+		// Пока используем модель по умолчанию из конфига.
+		modelCfg, err := cfg.GetDefaultModel()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "default model is not configured"})
+			return
+		}
+
+		taskID := uuid.New().String()
+		store.SetStatus(taskID, "pending", "", "")
+
+		// Асинхронно передаём задачу воркеру (на этапе 3 — публикация в Kafka).
+		prod.Submit(taskID, req.Prompt, req.APIKey, modelCfg)
+
+		writeJSON(w, http.StatusAccepted, generateResponse{TaskID: taskID})
+	}
+}
+
+// statusResponse — тело ответа GET /api/status/{task_id}.
+type statusResponse struct {
+	Status string  `json:"status"`
+	Data   *string `json:"data,omitempty"`
+	Error  string  `json:"error,omitempty"`
+}
+
+// handleStatus обрабатывает GET /api/status/{task_id}.
+func handleStatus(store store.TaskStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		taskID := chi.URLParam(r, "task_id")
+
+		status, data, errMsg, exists := store.GetStatus(taskID)
+		if !exists {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
+			return
+		}
+		resp := statusResponse{Status: status, Error: errMsg}
+		if data != "" {
+			resp.Data = &data
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// writeJSON сериализует payload в JSON и пишет ответ с указанным статусом.
+func writeJSON(w http.ResponseWriter, statusCode int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(payload)
+}

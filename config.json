@@ -1,0 +1,20 @@
+{
+  "server": {
+    "port": "8080",
+    "static_dir": "web"
+  },
+  "ai": {
+    "timeout_seconds": 30
+  },
+  "models": [
+    {
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com/chat/completions"
+    },
+    {
+      "model": "deepseek-coder",
+      "base_url": "https://api.deepseek.com/chat/completions"
+    }
+  ],
+  "default_model": "deepseek-chat"
+}
