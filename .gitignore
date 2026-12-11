@@ -1,0 +1,31 @@
+# === Секреты ===
+.env
+.env.local
+*.key
+*.pem
+
+# === Go ===
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+bin/
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# === ОС ===
+.DS_Store
+Thumbs.db
+
+# === Логи ===
+*.log
+
+# === Docker ===
+.docker/

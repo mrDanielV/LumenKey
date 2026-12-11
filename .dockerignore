@@ -1,0 +1,19 @@
+# Git
+.git/
+.gitignore
+
+# Go
+*.exe
+*.test
+*.out
+
+# IDE
+.vscode/
+.idea/
+
+# Локальные артефакты
+.env
+*.log
+
+# Тесты (не нужны в образе)
+**/*_test.go
