@@ -17,8 +17,9 @@ type Config struct {
 
 // ServerConfig — настройки HTTP-сервера.
 type ServerConfig struct {
-	Port      string `json:"port"`
-	StaticDir string `json:"static_dir"`
+	Port               string   `json:"port"`
+	StaticDir          string   `json:"static_dir"`
+	CORSAllowedOrigins []string `json:"cors_allowed_origins"`
 }
 
 // AIConfig — настройки взаимодействия с AI.

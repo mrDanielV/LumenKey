@@ -1,7 +1,8 @@
 {
   "server": {
     "port": "8080",
-    "static_dir": "web"
+    "static_dir": "web",
+    "cors_allowed_origins": ["http://localhost:5173"]
   },
   "ai": {
     "timeout_seconds": 30
