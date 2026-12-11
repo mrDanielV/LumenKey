@@ -32,20 +32,27 @@
 ```mermaid
 flowchart TD
     main["cmd/api/main.go"]
+    config["internal/config"]
+    store["internal/store"]
+    worker["internal/worker"]
+    producer["internal/producer"]
+    server["internal/server"]
+    web["web/index.html"]
+    deepseek["DeepSeek API"]
 
-    main -->|config.Load| config["internal/config"]
-    main -->|store.NewMemoryStore| store["internal/store"]
-    main -->|worker.NewWorker| worker["internal/worker"]
-    main -->|producer.NewProducer| producer["internal/producer"]
-    main -->|server.NewRouter| server["internal/server"]
+    main -->|"config.Load"| config
+    main -->|"store.NewMemoryStore"| store
+    main -->|"worker.NewWorker"| worker
+    main -->|"producer.NewProducer"| producer
+    main -->|"server.NewRouter"| server
 
-    producer -->|go worker.Process| worker
-    server -->|POST /api/generate → producer.Submit| producer
-    server -->|GET /api/status/{id} → store.GetStatus| store
-    server -->|"/* → http.FileServer(cfg.Server.StaticDir)"| web["web/index.html"]
+    producer -->|"go worker.Process"| worker
+    server -->|"POST /api/generate to producer.Submit"| producer
+    server -->|"GET /api/status/task_id to store.GetStatus"| store
+    server -->|"static files from static_dir"| web
 
-    worker -->|HTTP POST, context.WithTimeout| deepseek["DeepSeek API"]
-    worker -->|store.SetStatus done/error| store
+    worker -->|"HTTP POST with context timeout"| deepseek
+    worker -->|"store.SetStatus done/error"| store
 ```
 
 Текстом (для просмотра без рендера Mermaid):
