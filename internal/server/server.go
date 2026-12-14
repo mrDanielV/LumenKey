@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
 	"github.com/google/uuid"
 
 	"lumenkey/internal/config"
@@ -17,6 +18,15 @@ import (
 // NewRouter собирает HTTP-роутер с маршрутами API и раздачей статики.
 func NewRouter(store store.TaskStore, prod *producer.Producer, cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
+
+	// CORS middleware — настраиваем из конфига.
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   cfg.GetServer().CORSAllowedOrigins,
+		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Content-Type"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	}))
 
 	r.Use(middleware.Logger)
 
