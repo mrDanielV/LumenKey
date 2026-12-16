@@ -1,4 +1,11 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+// VITE_API_URL:
+// - undefined → dev-фолбэк на http://localhost:8080
+// - "" → same-origin (production за Nginx, запросы вида /api/...)
+// - иное значение → используется как есть
+const API_URL =
+  import.meta.env.VITE_API_URL === undefined
+    ? 'http://localhost:8080'
+    : import.meta.env.VITE_API_URL
 
 const POLL_INTERVAL_MS = 1500
 const POLL_MAX_ATTEMPTS = 40

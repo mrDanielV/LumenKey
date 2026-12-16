@@ -3,7 +3,7 @@ services:
     build: .
     container_name: lumenkey-api
     ports:
-      - "8080:8080"
+            - "8080:8080"
     env_file:
       - .env
     restart: unless-stopped
@@ -17,3 +17,15 @@ services:
       - ./frontend:/app
       - /app/node_modules
     restart: unless-stopped
+
+  frontend-prod:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    container_name: lumenkey-frontend-prod
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
