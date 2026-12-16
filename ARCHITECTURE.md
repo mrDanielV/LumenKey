@@ -1,8 +1,9 @@
 # ARCHITECTURE.md — LumenKey
 
-Документ описывает текущую реализацию проекта **LumenKey на этапе 1 (Сквозной срез)**.
-Более поздние этапы (React-фронт, Kafka, Redis, PostgreSQL, SSE, балансировщик) здесь
-намеренно не детализируются — см. раздел «Что дальше».
+Документ описывает текущую реализацию проекта **LumenKey: этап 1 (Сквозной срез) + этап 2 (React UI + Docker)**.
+Бэкенд-часть (разделы 2–6, 8) — из этапа 1; фронтенд добавлен на этапе 2 (разделы 3.1, 4.1, 7).
+Более поздние этапы (Kafka, Redis, PostgreSQL, SSE, балансировщик) здесь намеренно не детализируются —
+см. раздел «Что дальше».
 
 ---
 
@@ -125,6 +126,110 @@ worker.Process → context.WithTimeout → POST к DeepSeek → choices[0].messa
 
 ---
 
+## 3.1. Фронтенд (этап 2)
+
+Чат-интерфейс на **React 19 + TypeScript + Vite 8 + Tailwind CSS v4** (`frontend/`).
+Отдельное приложение; с бэкендом общается по HTTP (`/api/generate`, `/api/status/{task_id}`).
+
+### Поток данных (фронт)
+
+```mermaid
+flowchart TD
+    InputForm["InputForm (textarea + ApiKeyInput)"]
+    useChat["useChat (messages, isLoading, apiKey, sendPrompt)"]
+    chatApi["chatApi (fetchGenerate, pollStatus)"]
+    goApi["Go API (api:8080 /api/*)"]
+    deepseek["DeepSeek API"]
+    ChatFeed["ChatFeed (сообщения + Markdown)"]
+
+    InputForm -->|"sendPrompt(prompt)"| useChat
+    useChat -->|"fetchGenerate → task_id"| chatApi
+    useChat -->|"pollStatus(taskId)"| chatApi
+    chatApi -->|"POST /api/generate, GET /api/status/{task_id}"| goApi
+    goApi -->|"async"| deepseek
+    goApi -->|"status done → data / error"| chatApi
+    chatApi -->|"StatusResponse"| useChat
+    useChat -->|"messages, isLoading"| ChatFeed
+```
+
+Текстом:
+
+```
+InputForm ──sendPrompt──▶ useChat ──fetchGenerate──▶ chatApi ──POST /api/generate──▶ Go API ──▶ DeepSeek
+                            │                        │
+                            │                        └─pollStatus (1500 мс, ≤40 попыток)─▶ GET /api/status/{task_id} ─▶ Go API
+                            │◀──────────── StatusResponse (status, data?, error?) ───────────┘
+                            └─ messages, isLoading ─▶ ChatFeed (рендер Markdown ответа ассистента)
+```
+
+### Структура папок фронтенда
+
+```
+frontend/
+├── index.html                     # HTML-точка входа (Vite)
+├── package.json                   # зависимости, скрипты (dev/build/lint/test)
+├── vite.config.ts                 # плагины react + tailwind, server (host 0.0.0.0, 5173, polling), test (jsdom)
+├── Dockerfile                     # dev-образ (node:20-alpine, Vite на 5173)
+├── Dockerfile.prod                # prod-образ (node:20-alpine builder → nginx:alpine)
+├── nginx.conf                     # конфиг Nginx: SPA try_files + проксирование /api/ → api:8080
+├── public/                        # статика (favicon.svg, icons.svg)
+└── src/
+    ├── main.tsx                   # BrowserRouter + Routes (/, /chat, /login, /register, /settings)
+    ├── index.css                  # Tailwind v4 (@import) + тема highlight.js
+    ├── vitest.setup.ts            # подключение jest-dom матчеров
+    ├── pages/
+    │   ├── ChatPage.tsx           # компоновка: Sidebar + Header + ChatFeed + InputForm
+    │   ├── LoginPage.tsx          # заглушка
+    │   ├── RegisterPage.tsx       # заглушка
+    │   └── SettingsPage.tsx       # заглушка
+    ├── components/chat/
+    │   ├── Sidebar.tsx            # боковая панель (чаты)
+    │   ├── Header.tsx             # верхняя панель
+    │   ├── ChatFeed.tsx           # лента сообщений: user/assistant/system, «Думаю...», автоскролл, Markdown
+    │   ├── InputForm.tsx          # textarea (автоувеличение ≤150px) + ApiKeyInput; Enter/Shift+Enter
+    │   └── ApiKeyInput.tsx        # password-поле ключа с переключателем видимости («глазок»)
+    ├── hooks/
+    │   ├── useChat.ts             # состояния чата + sendPrompt
+    │   └── useChat.test.ts        # 3 теста (пустой ключ, успех, ошибка сети) + таймаут поллинга
+    └── api/
+        ├── chatApi.ts             # fetchGenerate + pollStatus
+        └── chatApi.test.ts        # 7 тестов (успех/ошибки/поллинг/таймаут)
+```
+
+### Ключевые модули фронтенда
+
+| Модуль | Файл | Ответственность |
+|--------|------|-----------------|
+| API-клиент | `src/api/chatApi.ts` | `fetchGenerate(prompt, apiKey)` → `task_id`; `pollStatus(taskId, onUpdate?)` — опрос статуса до `done`/`error`. |
+| Хук чата | `src/hooks/useChat.ts` | `messages`, `isLoading`, `apiKey`, `setApiKey`, `sendPrompt`; оркестрация `fetchGenerate` → `pollStatus`. |
+| Лента | `src/components/chat/ChatFeed.tsx` | Рендер сообщений, индикатор «Думаю...», автоскролл, Markdown ответов ассистента. |
+| Ввод | `src/components/chat/InputForm.tsx` | Автоувеличивающийся textarea, отправка по Enter/клику, выбор ключа через `ApiKeyInput`. |
+
+- **`fetchGenerate(prompt, apiKey)`** — `POST ${API_URL}/api/generate`, тело `{prompt, api_key}`,
+  возвращает `task_id`. На не-2xx бросает `Error` с текстом `error` из ответа.
+- **`pollStatus(taskId, onUpdate?)`** — цикл `for` с `await` + задержкой **1500 мс**, лимит
+  **40 попыток (~60 с)**; резолвится при `done`/`error`, по превышении лимита —
+  `Error('Polling timeout: task did not complete in time')`. Не-2xx (в т.ч. 404) → `throw`.
+- **`API_URL`**: `VITE_API_URL === undefined` → `http://localhost:8080` (dev);
+  `""` → относительные `/api/...` (prod за Nginx); иначе — как задано.
+- **`useChat.sendPrompt(prompt)`**: пустой ключ → системное сообщение «Введите API-ключ»;
+  иначе добавляет сообщение пользователя, `isLoading=true`, `fetchGenerate` → `pollStatus`;
+  `done` → сообщение ассистента с `data`; `error`/таймаут/сеть → системное сообщение;
+  в `finally` `isLoading=false`. Ключ в `localStorage` **не** сохраняется.
+- **Markdown-рендеринг**: ответы ассистента рендерятся через `react-markdown` с плагинами
+  `remark-gfm` и `rehype-highlight` (блоки кода подсвечиваются, тема `github.css`), внутри `prose`.
+- **Автоскролл**: `ChatFeed` держит `useRef` на «хвост» ленты и вызывает `scrollIntoView({behavior:'smooth'})`
+  при изменении `messages`/`isLoading`.
+
+### CORS на бэкенде
+
+На этапе 2 в `internal/server` добавлено middleware `github.com/go-chi/cors`:
+`AllowedOrigins` берётся из `config.json` (`server.cors_allowed_origins`, для dev —
+`["http://localhost:5173"]`), методы `GET/POST/OPTIONS`, заголовки `Accept/Content-Type`.
+В production фронт и API под одним origin (Nginx), поэтому CORS не требуется, но middleware остаётся.
+
+---
+
 ## 4. Структура папок
 
 ```
@@ -146,11 +251,15 @@ LumenKey/
 │   │   └── store_test.go      # Тесты store (100%)
 │   └── worker/
 │       └── worker.go          # Worker.Process: вызов DeepSeek API (context.WithTimeout)
+├── frontend/                  # React-фронтенд (этап 2): см. раздел 3.1
+│   ├── Dockerfile             # dev-образ (Vite на 5173)
+│   ├── Dockerfile.prod        # prod-образ (Nginx на 80)
+│   └── nginx.conf             # SPA try_files + проксирование /api/ → api:8080
 ├── web/
-│   └── index.html             # Форма ввода + поллинг статуса (Vanilla JS)
-├── config.json                # Конфигурация приложения (порт, static_dir, модели, таймаут)
-├── Dockerfile                 # Multi-stage сборка: golang:1.26-alpine → alpine:3.20
-├── docker-compose.yaml        # Сервис api (порт 8080, env_file .env)
+│   └── index.html             # (этап 1) статическая заглушка UI на Vanilla JS
+├── config.json                # Конфигурация приложения (порт, static_dir, модели, таймаут, cors_allowed_origins)
+├── Dockerfile                 # Multi-stage сборка API: golang:1.26-alpine → alpine:3.20
+├── docker-compose.yaml        # Сервисы api (8080), frontend (dev, 5173), frontend-prod (80)
 ├── .dockerignore              # Исключения контекста сборки
 ├── .gitignore                 # Исключения git (секреты, артефакты)
 ├── go.mod / go.sum            # Модуль lumenkey и зависимости
@@ -259,11 +368,44 @@ type statusResponse struct {
 
 - сервис **`api`**: сборка из `.`, `container_name: lumenkey-api`, порт `8080:8080`,
   `env_file: .env`, `restart: unless-stopped`.
+- сервис **`frontend`** (dev): `build: ./frontend`, порт `5173:5173`, volume `./frontend:/app`
+  (+ анонимный `/app/node_modules`) для HMR, `restart: unless-stopped`.
+- сервис **`frontend-prod`**: `build: {context: ./frontend, dockerfile: Dockerfile.prod}`,
+  порт `80:80`, `depends_on: api`, `restart: unless-stopped`.
+
+### Фронтенд: dev-режим (Vite)
+
+`frontend/Dockerfile` (multi-stage не нужен):
+1. `node:20-alpine`, `WORKDIR /app`, `COPY package*.json`, `npm ci`.
+2. `COPY . .`, `EXPOSE 5173`, `CMD ["npm","run","dev","--","--host","0.0.0.0"]`.
+3. `vite.config.ts`: `server { host: '0.0.0.0', port: 5173, watch: { usePolling: true } }`
+   (polling — для hot-reload на Windows-хосте).
+4. Фронт доступен на `http://localhost:5173/chat`, ходит на бэкенд по `http://localhost:8080`
+   (CORS разрешён для `http://localhost:5173`).
+
+### Фронтенд: prod-режим (Nginx)
+
+`frontend/Dockerfile.prod` (multi-stage):
+1. **builder** — `node:20-alpine`: `npm ci`, `COPY . .`, `ENV VITE_API_URL=` (пустой →
+   same-origin запросы `/api/...`), `npm run build` → `dist/`.
+2. **final** — `nginx:alpine`: `COPY --from=builder /app/dist /usr/share/nginx/html`,
+   `COPY nginx.conf /etc/nginx/conf.d/default.conf`, `EXPOSE 80`,
+   `CMD ["nginx","-g","daemon off;"]`.
+
+`frontend/nginx.conf`:
+- `listen 80`, `root /usr/share/nginx/html`, `index index.html`;
+- `location / { try_files $uri $uri/ /index.html; }` — SPA-роутинг (обновление `/chat` не даёт 404);
+- `location /api/ { proxy_pass http://api:8080; ... }` — проксирование API на сервис `api:8080`
+  внутри сети Docker;
+- `gzip on;` для статики.
+
+Итог: в prod фронт доступен на `http://localhost/chat`, запросы `/api/*` идут через Nginx → `api:8080`
+(один origin, CORS не задействован).
 
 ### Сборка и запуск
 
 ```bash
-# собрать и запустить
+# собрать и запустить все сервисы (api + frontend dev + frontend-prod)
 docker compose up --build
 
 # в фоне
@@ -273,7 +415,10 @@ docker compose up --build -d
 docker compose down
 ```
 
-После старта UI доступен на `http://localhost:8080/`.
+После старта:
+- prod UI (Nginx): `http://localhost/chat`
+- dev UI (Vite): `http://localhost:5173/chat`
+- API напрямую: `http://localhost:8080`
 
 ---
 
@@ -295,19 +440,43 @@ go test ./...            # все тесты
 go test -cover ./...     # с процентом покрытия
 ```
 
+### Тесты фронтенда (этап 2)
+
+Инструмент — **Vitest** (jsdom, `@testing-library/react`, `@testing-library/jest-dom`).
+Всего **11 тестов**, все проходят:
+
+| Файл | Тестов | Что проверяется |
+|------|--------|-----------------|
+| `frontend/src/api/chatApi.test.ts` | 7 | `fetchGenerate` (успех 202 → `task_id`; 401 → `Error` с текстом; сетевой сбой), `pollStatus` (pending→pending→done, pending→error, 404, таймаут за 40 попыток). Мок `fetch` + фейковые таймеры. |
+| `frontend/src/hooks/useChat.test.ts` | 4 | Пустой ключ → системное сообщение (без вызова `fetchGenerate`); успех → user + assistant; ошибка сети → системное сообщение; таймаут поллинга → системное сообщение без «Ошибка сети:». `renderHook` + мок `chatApi`. |
+
+Запуск:
+
+```bash
+cd frontend
+npm run test         # watch-режим
+npm run test:run     # разовый прогон
+npm run build        # tsc -b + vite build
+npm run lint         # oxlint
+```
+
 **Ограничение.** Флаг `-race` требует CGO. На Windows-хосте без C-компилятора он недоступен
 (`-race requires cgo`). Гонки в `store` покрыты `TestMemoryStore_Concurrent`, но полноценный
 `-race` прогон следует выполнять в Docker/Linux (`CGO_ENABLED=1`).
 
 ---
 
-## 9. Что дальше (этап 2+)
+## 9. Что дальше (этап 3+)
 
-- **React + Vite UI** вместо статического `web/index.html` (CORS станет обязательным —
-  задел `server.cors_allowed_origins` уже в конфиге).
-- **CORS middleware** для отдельного фронтенда.
+Этап 2 завершён (React UI + Docker dev/prod, CORS, поллинг с лимитом, Markdown-рендеринг, тесты).
+Дальше:
+
 - **Kafka** — приём запросов (Producer сейчас — задел: `Submit` заменится публикацией в topic `requests`).
 - **Redis** — статусы задач (`status:{task_id}`, TTL вместо in-memory `store`), сессии, стриминг.
-- **PostgreSQL** — `users`, `dialogs`, `messages` (история диалогов).
-- **SSE** — транспорт UI↔API вместо поллинга.
+- **PostgreSQL** — `users`, `dialogs`, `messages` (история диалогов) + авторизация
+  (реальные `/login`, `/register`, `/settings` вместо заглушек).
+- **SSE** — транспорт UI↔API вместо поллинга (сейчас — поллинг каждые 1500 мс).
 - **Балансировщик** (Nginx/Traefik) перед несколькими инстансами API.
+- **Техдолг фронтенда**: code-splitting (бандл >500 kB из-за react-markdown), отмена поллинга
+  при размонтировании компонента (AbortController/флаг).
+- **Тесты** на `worker` и `producer` (требуют мок-сервера DeepSeek).
