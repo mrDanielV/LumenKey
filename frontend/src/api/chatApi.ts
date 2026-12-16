@@ -1,6 +1,7 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
 const POLL_INTERVAL_MS = 1500
+const POLL_MAX_ATTEMPTS = 40
 
 export interface StatusResponse {
   status: string
@@ -33,37 +34,33 @@ export async function fetchGenerate(prompt: string, apiKey: string): Promise<str
   return body.task_id as string
 }
 
-export function pollStatus( taskId: string, onUpdate?: (status: string) => void): Promise<StatusResponse> {
-  return new Promise((resolve, reject) => {
-    const tick = async () => {
+export async function pollStatus(
+  taskId: string,
+  onUpdate?: (status: string) => void,
+): Promise<StatusResponse> {
+  for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
+    const res = await fetch(`${API_URL}/api/status/${taskId}`)
+
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`
       try {
-        const res = await fetch(`${API_URL}/api/status/${taskId}`)
-        if (!res.ok) {
-          let message = `HTTP ${res.status}`
-          try {
-            const body = await res.json()
-            if (body?.error) message = body.error
-          } catch {
-            // тело не JSON
-          }
-          reject(new Error(message))
-          return
-        }
-
-        const body = (await res.json()) as StatusResponse
-        onUpdate?.(body.status)
-
-        if (body.status === 'done' || body.status === 'error') {
-          resolve(body)
-          return
-        }
-
-        setTimeout(tick, POLL_INTERVAL_MS)
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)))
+        const body = await res.json()
+        if (body?.error) message = body.error
+      } catch {
+        // тело не JSON
       }
+      throw new Error(message)
     }
 
-    void tick()
-  })
+    const body = (await res.json()) as StatusResponse
+    onUpdate?.(body.status)
+
+    if (body.status === 'done' || body.status === 'error') {
+      return body
+    }
+
+    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS))
+  }
+
+  throw new Error('Polling timeout: task did not complete in time')
 }
