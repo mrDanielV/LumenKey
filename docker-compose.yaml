@@ -7,3 +7,13 @@ services:
     env_file:
       - .env
     restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: lumenkey-frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    restart: unless-stopped

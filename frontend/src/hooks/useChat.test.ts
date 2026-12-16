@@ -104,7 +104,7 @@ describe('useChat', () => {
     const systemMsg = result.current.messages[1]
     expect(systemMsg.role).toBe('system')
     expect(systemMsg.content).not.toContain('Ошибка сети:')
-    expect(systemMsg.content).toBe('Задача не завершилась за 60 секунд')
+    expect(systemMsg.content).toBe('Задача не завершилась за отведенное время')
     expect(result.current.isLoading).toBe(false)
   })
 })
