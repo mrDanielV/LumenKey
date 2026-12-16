@@ -6,6 +6,7 @@ import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import SettingsPage from './pages/SettingsPage'
 import './index.css'
+import 'highlight.js/styles/github.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -10,12 +10,7 @@ interface InputFormProps {
   isLoading: boolean
 }
 
-export default function InputForm({
-  apiKey,
-  onApiKeyChange,
-  onSend,
-  isLoading,
-}: InputFormProps) {
+export default function InputForm({ apiKey, onApiKeyChange, onSend, isLoading }: InputFormProps) {
   const [value, setValue] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 

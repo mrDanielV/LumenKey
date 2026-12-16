@@ -1,4 +1,8 @@
 import { useEffect, useRef } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import rehypeHighlight from 'rehype-highlight'
+
 import type { Message } from '../../hooks/useChat'
 
 interface ChatFeedProps {
@@ -18,7 +22,7 @@ export default function ChatFeed({ messages, isLoading }: ChatFeedProps) {
     <div className="flex-1 overflow-y-auto bg-gray-50">
       <div className="max-w-[1000px] mx-auto w-full p-4 flex flex-col gap-4">
         {messages.length === 0 && !isLoading && (
-          <p className="text-gray-400 text-center mt-10">Здесь будет диалог</p>
+          <p className="text-gray-400 text-center mt-10">Привет, о чем поговорим сегодня?</p>
         )}
 
         {messages.map((m) => {
@@ -41,7 +45,9 @@ export default function ChatFeed({ messages, isLoading }: ChatFeedProps) {
           return (
             <div key={m.id} className="flex justify-start">
               <div className="max-w-[80%] rounded-lg bg-white border border-gray-200 px-4 py-2 text-gray-900 whitespace-pre-wrap break-words">
-                {m.content}
+                <div className="prose prose-sm max-w-none">
+                    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{m.content}</Markdown>
+                </div>
               </div>
             </div>
           )

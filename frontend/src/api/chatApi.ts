@@ -33,10 +33,7 @@ export async function fetchGenerate(prompt: string, apiKey: string): Promise<str
   return body.task_id as string
 }
 
-export function pollStatus(
-  taskId: string,
-  onUpdate?: (status: string) => void,
-): Promise<StatusResponse> {
+export function pollStatus( taskId: string, onUpdate?: (status: string) => void): Promise<StatusResponse> {
   return new Promise((resolve, reject) => {
     const tick = async () => {
       try {
