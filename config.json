@@ -17,5 +17,16 @@
       "base_url": "https://api.deepseek.com/chat/completions"
     }
   ],
-  "default_model": "deepseek-chat"
+  "default_model": "deepseek-chat",
+  "kafka": {
+    "bootstrap_servers": ["kafka:29092"],
+    "topic": "requests",
+    "partitions": 3,
+    "replication_factor": 1,
+    "group_id": "workers"
+  },
+  "redis": {
+    "addr": "redis:6379",
+    "ttl_seconds": 3600
+  }
 }
