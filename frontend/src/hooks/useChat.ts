@@ -55,7 +55,7 @@ export function useChat(): UseChatResult {
         } else {
           appendMessage('system', result.error || 'Ошибка генерации ответа')
         }
-            } catch (err) {
+      } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         if (msg.includes('Polling timeout')) {
           appendMessage('system', 'Задача не завершилась за отведенное время')
