@@ -69,6 +69,9 @@ func (k KafkaConfig) validate() error {
 	if k.Topic == "" {
 		return fmt.Errorf("kafka.topic is empty")
 	}
+	if k.GroupID == "" {
+		return fmt.Errorf("kafka.group_id is empty")
+	}
 	if k.Partitions <= 0 {
 		return fmt.Errorf("kafka.partitions must be > 0, got %d", k.Partitions)
 	}

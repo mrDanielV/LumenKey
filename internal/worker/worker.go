@@ -63,14 +63,14 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		log.Printf("worker %s: marshal request: %v", taskID, err)
-		w.store.SetStatus(taskID, "error", "", "failed to build request")
+		w.setError(ctx, taskID, "failed to build request")
 		return
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		log.Printf("worker %s: build request: %v", taskID, err)
-		w.store.SetStatus(taskID, "error", "", "failed to build request")
+		w.setError(ctx, taskID, "failed to build request")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -79,28 +79,39 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
 		log.Printf("worker %s: request failed: %v", taskID, err)
-		w.store.SetStatus(taskID, "error", "", err.Error())
+		w.setError(ctx, taskID, err.Error())
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("worker %s: DeepSeek API returned status %d", taskID, resp.StatusCode)
-		w.store.SetStatus(taskID, "error", "", fmt.Sprintf("DeepSeek API error: %d", resp.StatusCode))
+		w.setError(ctx, taskID, fmt.Sprintf("DeepSeek API error: %d", resp.StatusCode))
 		return
 	}
 
 	var parsed chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		log.Printf("worker %s: decode response: %v", taskID, err)
-		w.store.SetStatus(taskID, "error", "", "failed to parse DeepSeek response")
+		w.setError(ctx, taskID, "failed to parse DeepSeek response")
 		return
 	}
 	if len(parsed.Choices) == 0 {
 		log.Printf("worker %s: empty choices in response", taskID)
-		w.store.SetStatus(taskID, "error", "", "failed to parse DeepSeek response")
+		w.setError(ctx, taskID, "failed to parse DeepSeek response")
 		return
 	}
 
-	w.store.SetStatus(taskID, "done", parsed.Choices[0].Message.Content, "")
+	task := store.Task{Status: "done", Data: parsed.Choices[0].Message.Content}
+	if err := w.store.Set(ctx, taskID, task); err != nil {
+		log.Printf("worker %s: save done status: %v", taskID, err)
+	}
+}
+
+// setError сохраняет статус error с текстом ошибки в хранилище.
+func (w *Worker) setError(ctx context.Context, taskID, errMsg string) {
+	task := store.Task{Status: "error", Error: errMsg}
+	if err := w.store.Set(ctx, taskID, task); err != nil {
+		log.Printf("worker %s: save error status: %v", taskID, err)
+	}
 }

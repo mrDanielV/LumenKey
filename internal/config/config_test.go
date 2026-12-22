@@ -292,6 +292,10 @@ func TestLoad_InvalidKafka(t *testing.T) {
 			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
 		},
 		{
+			name:  "пустой group_id",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": ""}`,
+		},
+		{
 			name:  "partitions = 0",
 			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers"}`,
 		},

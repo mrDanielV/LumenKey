@@ -16,7 +16,7 @@ import (
 )
 
 // NewRouter собирает HTTP-роутер с маршрутами API и раздачей статики.
-func NewRouter(store store.TaskStore, prod *producer.Producer, cfg *config.Config) http.Handler {
+func NewRouter(st store.TaskStore, prod *producer.Producer, cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
 
 	// CORS middleware — настраиваем из конфига.
@@ -31,8 +31,8 @@ func NewRouter(store store.TaskStore, prod *producer.Producer, cfg *config.Confi
 	r.Use(middleware.Logger)
 
 	// API-маршруты объявлены раньше статики — они приоритетнее.
-	r.Post("/api/generate", handleGenerate(store, prod, cfg))
-	r.Get("/api/status/{task_id}", handleStatus(store))
+	r.Post("/api/generate", handleGenerate(st, prod, cfg))
+	r.Get("/api/status/{task_id}", handleStatus(st))
 
 	// Раздача статики из пути, указанного в конфиге; "/" отдаёт index.html.
 	staticHandler := http.FileServer(http.Dir(cfg.GetServer().StaticDir))
@@ -53,7 +53,7 @@ type generateResponse struct {
 }
 
 // handleGenerate обрабатывает POST /api/generate.
-func handleGenerate(store store.TaskStore, prod *producer.Producer, cfg *config.Config) http.HandlerFunc {
+func handleGenerate(st store.TaskStore, prod *producer.Producer, cfg *config.Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req generateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -77,7 +77,10 @@ func handleGenerate(store store.TaskStore, prod *producer.Producer, cfg *config.
 		}
 
 		taskID := uuid.New().String()
-		store.SetStatus(taskID, "pending", "", "")
+		if err := st.Set(r.Context(), taskID, store.Task{Status: "pending"}); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save task status"})
+			return
+		}
 
 		// Асинхронно передаём задачу воркеру (на этапе 3 — публикация в Kafka).
 		prod.Submit(taskID, req.Prompt, req.APIKey, modelCfg)
@@ -94,18 +97,27 @@ type statusResponse struct {
 }
 
 // handleStatus обрабатывает GET /api/status/{task_id}.
-func handleStatus(store store.TaskStore) http.HandlerFunc {
+func handleStatus(st store.TaskStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		taskID := chi.URLParam(r, "task_id")
 
-		status, data, errMsg, exists := store.GetStatus(taskID)
-		if !exists {
+		task, ok, err := st.Get(r.Context(), taskID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load task status"})
+			return
+		}
+		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
 			return
 		}
-		resp := statusResponse{Status: status, Error: errMsg}
-		if data != "" {
-			resp.Data = &data
+
+		// data — только для status="done", error — только для status="error".
+		resp := statusResponse{Status: task.Status}
+		if task.Status == "done" && task.Data != "" {
+			resp.Data = &task.Data
+		}
+		if task.Status == "error" {
+			resp.Error = task.Error
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
