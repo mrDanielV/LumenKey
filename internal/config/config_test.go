@@ -5,12 +5,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"lumenkey/internal/config"
 )
 
-// validConfigJSON — валидный конфиг для тестов.
-const validConfigJSON = `{
+// validKafkaJSON — валидная секция kafka.
+const validKafkaJSON = `{
+    "bootstrap_servers": ["kafka:29092"],
+    "topic": "requests",
+    "partitions": 3,
+    "replication_factor": 1,
+    "group_id": "workers"
+  }`
+
+// validRedisJSON — валидная секция redis.
+const validRedisJSON = `{
+    "addr": "redis:6379",
+    "ttl_seconds": 3600
+  }`
+
+// buildConfigJSON собирает JSON конфига с подставленными секциями kafka и redis.
+func buildConfigJSON(kafka, redis string) string {
+	return `{
   "server": {
     "port": "8080",
     "static_dir": "web"
@@ -28,7 +45,51 @@ const validConfigJSON = `{
       "base_url": "https://api.deepseek.com/chat/completions"
     }
   ],
-  "default_model": "deepseek-chat"
+  "default_model": "deepseek-chat",
+  "kafka": ` + kafka + `,
+  "redis": ` + redis + `
+}`
+}
+
+// validConfigJSON — валидный конфиг для тестов.
+var validConfigJSON = buildConfigJSON(validKafkaJSON, validRedisJSON)
+
+// configWithoutKafkaJSON — конфиг без секции kafka.
+const configWithoutKafkaJSON = `{
+  "server": {
+    "port": "8080",
+    "static_dir": "web"
+  },
+  "ai": {
+    "timeout_seconds": 30
+  },
+  "models": [
+    {
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com/chat/completions"
+    }
+  ],
+  "default_model": "deepseek-chat",
+  "redis": ` + validRedisJSON + `
+}`
+
+// configWithoutRedisJSON — конфиг без секции redis.
+const configWithoutRedisJSON = `{
+  "server": {
+    "port": "8080",
+    "static_dir": "web"
+  },
+  "ai": {
+    "timeout_seconds": 30
+  },
+  "models": [
+    {
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com/chat/completions"
+    }
+  ],
+  "default_model": "deepseek-chat",
+  "kafka": ` + validKafkaJSON + `
 }`
 
 // writeTempConfig пишет содержимое во временный файл и возвращает его путь.
@@ -58,6 +119,22 @@ func TestLoad_Valid(t *testing.T) {
 	}
 	if cfg.DefaultModel != "deepseek-chat" {
 		t.Errorf("ожидали DefaultModel=deepseek-chat, получили %q", cfg.DefaultModel)
+	}
+	if len(cfg.Kafka.BootstrapServers) != 1 || cfg.Kafka.BootstrapServers[0] != "kafka:29092" {
+		t.Errorf("ожидали Kafka.BootstrapServers=[kafka:29092], получили %v", cfg.Kafka.BootstrapServers)
+	}
+	if cfg.Redis.Addr != "redis:6379" {
+		t.Errorf("ожидали Redis.Addr=redis:6379, получили %q", cfg.Redis.Addr)
+	}
+}
+
+// TestLoad_FileNotFound — отсутствующий файл конфига приводит к ошибке.
+func TestLoad_FileNotFound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.json")
+
+	_, err := config.Load(path)
+	if err == nil {
+		t.Fatalf("ожидали ошибку для отсутствующего файла конфига, получили nil")
 	}
 }
 
@@ -118,5 +195,160 @@ func TestGetDefaultModel(t *testing.T) {
 	}
 	if model.Model != cfg.DefaultModel {
 		t.Errorf("ожидали модель по умолчанию %q, получили %q", cfg.DefaultModel, model.Model)
+	}
+}
+
+// TestGetKafka — возвращает секцию kafka из загруженного конфига.
+func TestGetKafka(t *testing.T) {
+	path := writeTempConfig(t, validConfigJSON)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки при загрузке конфига, получили %v", err)
+	}
+
+	kafka := cfg.GetKafka()
+	if len(kafka.BootstrapServers) != 1 || kafka.BootstrapServers[0] != "kafka:29092" {
+		t.Errorf("ожидали BootstrapServers=[kafka:29092], получили %v", kafka.BootstrapServers)
+	}
+	if kafka.Topic != "requests" {
+		t.Errorf("ожидали Topic=requests, получили %q", kafka.Topic)
+	}
+	if kafka.Partitions != 3 {
+		t.Errorf("ожидали Partitions=3, получили %d", kafka.Partitions)
+	}
+	if kafka.ReplicationFactor != 1 {
+		t.Errorf("ожидали ReplicationFactor=1, получили %d", kafka.ReplicationFactor)
+	}
+	if kafka.GroupID != "workers" {
+		t.Errorf("ожидали GroupID=workers, получили %q", kafka.GroupID)
+	}
+}
+
+// TestGetRedis — возвращает секцию redis из загруженного конфига.
+func TestGetRedis(t *testing.T) {
+	path := writeTempConfig(t, validConfigJSON)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки при загрузке конфига, получили %v", err)
+	}
+
+	redis := cfg.GetRedis()
+	if redis.Addr != "redis:6379" {
+		t.Errorf("ожидали Addr=redis:6379, получили %q", redis.Addr)
+	}
+	if redis.TTLSeconds != 3600 {
+		t.Errorf("ожидали TTLSeconds=3600, получили %d", redis.TTLSeconds)
+	}
+}
+
+// TestRedisConfig_TTL — TTLSeconds переводится в time.Duration.
+func TestRedisConfig_TTL(t *testing.T) {
+	redis := config.RedisConfig{Addr: "redis:6379", TTLSeconds: 42}
+
+	const want = 42 * time.Second
+	if got := redis.TTL(); got != want {
+		t.Errorf("ожидали TTL()=%v, получили %v", want, got)
+	}
+}
+
+// TestLoad_MissingSections — отсутствие секций kafka/redis приводит к ошибке.
+func TestLoad_MissingSections(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "нет секции kafka", content: configWithoutKafkaJSON},
+		{name: "нет секции redis", content: configWithoutRedisJSON},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeTempConfig(t, tt.content)
+
+			_, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("ожидали ошибку при отсутствии обязательной секции, получили nil")
+			}
+		})
+	}
+}
+
+// TestLoad_InvalidKafka — некорректная секция kafka приводит к ошибке.
+func TestLoad_InvalidKafka(t *testing.T) {
+	tests := []struct {
+		name  string
+		kafka string
+	}{
+		{
+			name:  "пустой bootstrap_servers",
+			kafka: `{"bootstrap_servers": [], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+		},
+		{
+			name:  "пустой элемент bootstrap_servers",
+			kafka: `{"bootstrap_servers": ["kafka:29092", ""], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+		},
+		{
+			name:  "пустой topic",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+		},
+		{
+			name:  "partitions = 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers"}`,
+		},
+		{
+			name:  "partitions < 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": -1, "replication_factor": 1, "group_id": "workers"}`,
+		},
+		{
+			name:  "replication_factor = 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 0, "group_id": "workers"}`,
+		},
+		{
+			name:  "replication_factor < 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": -2, "group_id": "workers"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeTempConfig(t, buildConfigJSON(tt.kafka, validRedisJSON))
+
+			_, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("ожидали ошибку для некорректной секции kafka, получили nil")
+			}
+		})
+	}
+}
+
+// TestLoad_InvalidRedis — некорректная секция redis приводит к ошибке.
+func TestLoad_InvalidRedis(t *testing.T) {
+	tests := []struct {
+		name  string
+		redis string
+	}{
+		{
+			name:  "пустой addr",
+			redis: `{"addr": "", "ttl_seconds": 3600}`,
+		},
+		{
+			name:  "ttl_seconds = 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": 0}`,
+		},
+		{
+			name:  "ttl_seconds < 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": -10}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeTempConfig(t, buildConfigJSON(validKafkaJSON, tt.redis))
+
+			_, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("ожидали ошибку для некорректной секции redis, получили nil")
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 )
 
 // Config — корневая структура конфигурации.
@@ -13,6 +14,8 @@ type Config struct {
 	AI           AIConfig      `json:"ai"`
 	Models       []ModelConfig `json:"models"`
 	DefaultModel string        `json:"default_model"`
+	Kafka        KafkaConfig   `json:"kafka"`
+	Redis        RedisConfig   `json:"redis"`
 }
 
 // ServerConfig — настройки HTTP-сервера.
@@ -33,6 +36,59 @@ type ModelConfig struct {
 	BaseURL string `json:"base_url"`
 }
 
+// KafkaConfig — настройки брокера Kafka (приём запросов).
+type KafkaConfig struct {
+	BootstrapServers  []string `json:"bootstrap_servers"`
+	Topic             string   `json:"topic"`
+	Partitions        int      `json:"partitions"`
+	ReplicationFactor int      `json:"replication_factor"`
+	GroupID           string   `json:"group_id"`
+}
+
+// RedisConfig — настройки Redis (статусы задач, кэш, стриминг).
+type RedisConfig struct {
+	Addr       string `json:"addr"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
+
+// TTL возвращает время жизни записей в Redis как time.Duration.
+func (r RedisConfig) TTL() time.Duration {
+	return time.Duration(r.TTLSeconds) * time.Second
+}
+
+// validate проверяет секцию kafka: обязательные поля и положительные числа.
+func (k KafkaConfig) validate() error {
+	if len(k.BootstrapServers) == 0 {
+		return fmt.Errorf("kafka.bootstrap_servers is empty")
+	}
+	for i, s := range k.BootstrapServers {
+		if s == "" {
+			return fmt.Errorf("kafka.bootstrap_servers[%d] is empty", i)
+		}
+	}
+	if k.Topic == "" {
+		return fmt.Errorf("kafka.topic is empty")
+	}
+	if k.Partitions <= 0 {
+		return fmt.Errorf("kafka.partitions must be > 0, got %d", k.Partitions)
+	}
+	if k.ReplicationFactor <= 0 {
+		return fmt.Errorf("kafka.replication_factor must be > 0, got %d", k.ReplicationFactor)
+	}
+	return nil
+}
+
+// validate проверяет секцию redis: обязательные поля и положительные числа.
+func (r RedisConfig) validate() error {
+	if r.Addr == "" {
+		return fmt.Errorf("redis.addr is empty")
+	}
+	if r.TTLSeconds <= 0 {
+		return fmt.Errorf("redis.ttl_seconds must be > 0, got %d", r.TTLSeconds)
+	}
+	return nil
+}
+
 // Load читает JSON-конфиг по пути path и возвращает указатель на Config.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -45,7 +101,19 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("validate config %q: %w", path, err)
+	}
+
 	return &cfg, nil
+}
+
+// validate проверяет обязательные секции и поля конфигурации.
+func (c *Config) validate() error {
+	if err := c.Kafka.validate(); err != nil {
+		return err
+	}
+	return c.Redis.validate()
 }
 
 // GetServer возвращает настройки сервера.
@@ -69,4 +137,14 @@ func (c *Config) GetDefaultModel() (*ModelConfig, error) {
 		return nil, fmt.Errorf("default_model is not set in config")
 	}
 	return c.GetModel(c.DefaultModel)
+}
+
+// GetKafka возвращает настройки Kafka.
+func (c *Config) GetKafka() KafkaConfig {
+	return c.Kafka
+}
+
+// GetRedis возвращает настройки Redis.
+func (c *Config) GetRedis() RedisConfig {
+	return c.Redis
 }
