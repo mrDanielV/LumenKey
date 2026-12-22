@@ -18,14 +18,19 @@ type Worker struct {
 	store      store.TaskStore
 	httpClient *http.Client
 	timeout    time.Duration
+	// storeWriteTimeout — таймаут записи статуса в хранилище
+	// (redis.write_timeout_seconds). Не зависит от таймаута DeepSeek.
+	storeWriteTimeout time.Duration
 }
 
 // NewWorker создаёт Worker с HTTP-клиентом и таймаутом по умолчанию.
-func NewWorker(store store.TaskStore, timeout time.Duration) *Worker {
+// storeWriteTimeout — таймаут записи статуса задачи в хранилище (redis.write_timeout_seconds).
+func NewWorker(store store.TaskStore, timeout, storeWriteTimeout time.Duration) *Worker {
 	return &Worker{
-		store:      store,
-		httpClient: &http.Client{Timeout: timeout},
-		timeout:    timeout,
+		store:             store,
+		httpClient:        &http.Client{Timeout: timeout},
+		timeout:           timeout,
+		storeWriteTimeout: storeWriteTimeout,
 	}
 }
 
@@ -102,16 +107,23 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
 		return
 	}
 
-	task := store.Task{Status: "done", Data: parsed.Choices[0].Message.Content}
-	if err := w.store.Set(ctx, taskID, task); err != nil {
-		log.Printf("worker %s: save done status: %v", taskID, err)
+	w.setStatus(ctx, taskID, store.Task{Status: "done", Data: parsed.Choices[0].Message.Content})
+}
+
+// setStatus сохраняет состояние задачи в хранилище.
+// Контекст отвязывается от отмены и дедлайна ctx (context.WithoutCancel) и получает
+// собственный таймаут записи (redis.write_timeout_seconds): финальная запись статуса
+// должна пройти даже тогда, когда запрос к DeepSeek уже прерван по таймауту.
+func (w *Worker) setStatus(ctx context.Context, taskID string, task store.Task) {
+	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.storeWriteTimeout)
+	defer cancel()
+
+	if err := w.store.Set(storeCtx, taskID, task); err != nil {
+		log.Printf("worker %s: save %s status: %v", taskID, task.Status, err)
 	}
 }
 
 // setError сохраняет статус error с текстом ошибки в хранилище.
 func (w *Worker) setError(ctx context.Context, taskID, errMsg string) {
-	task := store.Task{Status: "error", Error: errMsg}
-	if err := w.store.Set(ctx, taskID, task); err != nil {
-		log.Printf("worker %s: save error status: %v", taskID, err)
-	}
+	w.setStatus(ctx, taskID, store.Task{Status: "error", Error: errMsg})
 }

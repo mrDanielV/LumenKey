@@ -49,7 +49,7 @@ func (failingStore) Close() error { return nil }
 // newTestRouterWithStore собирает роутер с переданным хранилищем.
 func newTestRouterWithStore(st store.TaskStore) http.Handler {
 	cfg := testConfig()
-	w := worker.NewWorker(st, time.Second)
+	w := worker.NewWorker(st, time.Second, time.Second)
 	prod := producer.NewProducer(w)
 	return server.NewRouter(st, prod, cfg)
 }

@@ -22,7 +22,9 @@ const validKafkaJSON = `{
 // validRedisJSON — валидная секция redis.
 const validRedisJSON = `{
     "addr": "redis:6379",
-    "ttl_seconds": 3600
+    "ttl_seconds": 3600,
+    "timeout_seconds": 3,
+    "write_timeout_seconds": 5
   }`
 
 // buildConfigJSON собирает JSON конфига с подставленными секциями kafka и redis.
@@ -239,6 +241,12 @@ func TestGetRedis(t *testing.T) {
 	if redis.TTLSeconds != 3600 {
 		t.Errorf("ожидали TTLSeconds=3600, получили %d", redis.TTLSeconds)
 	}
+	if redis.TSeconds != 3 {
+		t.Errorf("ожидали TSeconds=3, получили %d", redis.TSeconds)
+	}
+	if redis.WTSeconds != 5 {
+		t.Errorf("ожидали WTSeconds=5, получили %d", redis.WTSeconds)
+	}
 }
 
 // TestRedisConfig_TTL — TTLSeconds переводится в time.Duration.
@@ -248,6 +256,26 @@ func TestRedisConfig_TTL(t *testing.T) {
 	const want = 42 * time.Second
 	if got := redis.TTL(); got != want {
 		t.Errorf("ожидали TTL()=%v, получили %v", want, got)
+	}
+}
+
+// TestRedisConfig_Timeout — TSeconds переводится в time.Duration.
+func TestRedisConfig_Timeout(t *testing.T) {
+	redis := config.RedisConfig{Addr: "redis:6379", TSeconds: 3}
+
+	const want = 3 * time.Second
+	if got := redis.Timeout(); got != want {
+		t.Errorf("ожидали Timeout()=%v, получили %v", want, got)
+	}
+}
+
+// TestRedisConfig_WriteTimeout — WTSeconds переводится в time.Duration.
+func TestRedisConfig_WriteTimeout(t *testing.T) {
+	redis := config.RedisConfig{Addr: "redis:6379", WTSeconds: 5}
+
+	const want = 5 * time.Second
+	if got := redis.WriteTimeout(); got != want {
+		t.Errorf("ожидали WriteTimeout()=%v, получили %v", want, got)
 	}
 }
 
@@ -342,6 +370,22 @@ func TestLoad_InvalidRedis(t *testing.T) {
 		{
 			name:  "ttl_seconds < 0",
 			redis: `{"addr": "redis:6379", "ttl_seconds": -10}`,
+		},
+		{
+			name:  "timeout_seconds = 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": 3600, "timeout_seconds": 0, "write_timeout_seconds": 5}`,
+		},
+		{
+			name:  "timeout_seconds < 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": 3600, "timeout_seconds": -1, "write_timeout_seconds": 5}`,
+		},
+		{
+			name:  "write_timeout_seconds = 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": 3600, "timeout_seconds": 3, "write_timeout_seconds": 0}`,
+		},
+		{
+			name:  "write_timeout_seconds < 0",
+			redis: `{"addr": "redis:6379", "ttl_seconds": 3600, "timeout_seconds": 3, "write_timeout_seconds": -5}`,
 		},
 	}
 

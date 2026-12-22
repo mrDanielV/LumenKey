@@ -20,7 +20,7 @@ func main() {
 	}
 
 	st := store.NewMemoryStore()
-	w := worker.NewWorker(st, time.Duration(cfg.AI.TimeoutSeconds)*time.Second)
+	w := worker.NewWorker(st, time.Duration(cfg.AI.TimeoutSeconds)*time.Second, cfg.GetRedis().WriteTimeout())
 	prod := producer.NewProducer(w)
 	router := server.NewRouter(st, prod, cfg)
 

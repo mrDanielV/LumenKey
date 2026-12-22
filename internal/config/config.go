@@ -49,11 +49,23 @@ type KafkaConfig struct {
 type RedisConfig struct {
 	Addr       string `json:"addr"`
 	TTLSeconds int    `json:"ttl_seconds"`
+	TSeconds   int    `json:"timeout_seconds"`
+	WTSeconds  int    `json:"write_timeout_seconds"`
 }
 
 // TTL возвращает время жизни записей в Redis как time.Duration.
 func (r RedisConfig) TTL() time.Duration {
 	return time.Duration(r.TTLSeconds) * time.Second
+}
+
+// Timeout возвращает таймаут сетевых операций с Redis (dial/read/write) как time.Duration.
+func (r RedisConfig) Timeout() time.Duration {
+	return time.Duration(r.TSeconds) * time.Second
+}
+
+// WriteTimeout возвращает таймаут записи статуса задачи в Redis как time.Duration.
+func (r RedisConfig) WriteTimeout() time.Duration {
+	return time.Duration(r.WTSeconds) * time.Second
 }
 
 // validate проверяет секцию kafka: обязательные поля и положительные числа.
@@ -88,6 +100,12 @@ func (r RedisConfig) validate() error {
 	}
 	if r.TTLSeconds <= 0 {
 		return fmt.Errorf("redis.ttl_seconds must be > 0, got %d", r.TTLSeconds)
+	}
+	if r.TSeconds <= 0 {
+		return fmt.Errorf("redis.timeout_seconds must be > 0, got %d", r.TSeconds)
+	}
+	if r.WTSeconds <= 0 {
+		return fmt.Errorf("redis.write_timeout_seconds must be > 0, got %d", r.WTSeconds)
 	}
 	return nil
 }
