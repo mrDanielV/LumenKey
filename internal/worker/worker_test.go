@@ -4,6 +4,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -241,5 +242,42 @@ func TestProcess_InvalidBaseURL(t *testing.T) {
 	const wantErr = "failed to build request"
 	if task.Error != wantErr {
 		t.Errorf("ожидали Error=%q, получили %q", wantErr, task.Error)
+	}
+}
+
+// failingStore — хранилище, у которого Set всегда падает (имитация
+// недоступного Redis).
+type failingStore struct {
+	setErr error
+}
+
+// Set всегда возвращает заданную ошибку.
+func (s *failingStore) Set(_ context.Context, _ string, _ store.Task) error { return s.setErr }
+
+// Get ничего не находит.
+func (s *failingStore) Get(_ context.Context, _ string) (store.Task, bool, error) {
+	return store.Task{}, false, nil
+}
+
+// Close ничего не делает.
+func (s *failingStore) Close() error { return nil }
+
+// TestProcess_StoreErrorReturned — сбой записи статуса возвращается из Process,
+// чтобы консюмер не коммитил сообщение Kafka (at-least-once). Ошибки DeepSeek
+// при этом ошибкой вызова не считаются (см. тесты выше).
+func TestProcess_StoreErrorReturned(t *testing.T) {
+	srv := newDeepSeekMock(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"привет"}}]}`))
+	})
+
+	wantErr := errors.New("redis is down")
+	w := worker.NewWorker(&failingStore{setErr: wantErr}, time.Second, testWriteTimeout)
+
+	err := w.Process("task-1", "промпт", "test-key", "deepseek-chat", srv.URL)
+	if err == nil {
+		t.Fatalf("ожидали ошибку записи статуса, получили nil")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Errorf("ожидали ошибку %v, получили %v", wantErr, err)
 	}
 }

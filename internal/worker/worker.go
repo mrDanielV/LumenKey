@@ -57,7 +57,10 @@ type chatResponse struct {
 
 // Process отправляет prompt в DeepSeek API и обновляет статус задачи.
 // apiKey никогда не логируется и не сохраняется.
-func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
+// Ошибки DeepSeek — штатный исход обработки (статус error) и ошибкой вызова не
+// считаются; возвращается только сбой записи статуса в хранилище, чтобы консюмер
+// Kafka не коммитил сообщение и задача была обработана повторно (at-least-once).
+func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), w.timeout)
 	defer cancel()
 
@@ -68,15 +71,13 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		log.Printf("worker %s: marshal request: %v", taskID, err)
-		w.setError(ctx, taskID, "failed to build request")
-		return
+		return w.setError(ctx, taskID, "failed to build request")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		log.Printf("worker %s: build request: %v", taskID, err)
-		w.setError(ctx, taskID, "failed to build request")
-		return
+		return w.setError(ctx, taskID, "failed to build request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -84,46 +85,45 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) {
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
 		log.Printf("worker %s: request failed: %v", taskID, err)
-		w.setError(ctx, taskID, err.Error())
-		return
+		return w.setError(ctx, taskID, err.Error())
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("worker %s: DeepSeek API returned status %d", taskID, resp.StatusCode)
-		w.setError(ctx, taskID, fmt.Sprintf("DeepSeek API error: %d", resp.StatusCode))
-		return
+		return w.setError(ctx, taskID, fmt.Sprintf("DeepSeek API error: %d", resp.StatusCode))
 	}
 
 	var parsed chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		log.Printf("worker %s: decode response: %v", taskID, err)
-		w.setError(ctx, taskID, "failed to parse DeepSeek response")
-		return
+		return w.setError(ctx, taskID, "failed to parse DeepSeek response")
 	}
 	if len(parsed.Choices) == 0 {
 		log.Printf("worker %s: empty choices in response", taskID)
-		w.setError(ctx, taskID, "failed to parse DeepSeek response")
-		return
+		return w.setError(ctx, taskID, "failed to parse DeepSeek response")
 	}
 
-	w.setStatus(ctx, taskID, store.Task{Status: "done", Data: parsed.Choices[0].Message.Content})
+	return w.setStatus(ctx, taskID, store.Task{Status: "done", Data: parsed.Choices[0].Message.Content})
 }
 
 // setStatus сохраняет состояние задачи в хранилище.
 // Контекст отвязывается от отмены и дедлайна ctx (context.WithoutCancel) и получает
 // собственный таймаут записи (redis.write_timeout_seconds): финальная запись статуса
 // должна пройти даже тогда, когда запрос к DeepSeek уже прерван по таймауту.
-func (w *Worker) setStatus(ctx context.Context, taskID string, task store.Task) {
+// Возвращает ошибку записи, чтобы вызывающий (консюмер) мог не коммитить сообщение.
+func (w *Worker) setStatus(ctx context.Context, taskID string, task store.Task) error {
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.storeWriteTimeout)
 	defer cancel()
 
 	if err := w.store.Set(storeCtx, taskID, task); err != nil {
 		log.Printf("worker %s: save %s status: %v", taskID, task.Status, err)
+		return fmt.Errorf("save %s status: %w", task.Status, err)
 	}
+	return nil
 }
 
 // setError сохраняет статус error с текстом ошибки в хранилище.
-func (w *Worker) setError(ctx context.Context, taskID, errMsg string) {
-	w.setStatus(ctx, taskID, store.Task{Status: "error", Error: errMsg})
+func (w *Worker) setError(ctx context.Context, taskID, errMsg string) error {
+	return w.setStatus(ctx, taskID, store.Task{Status: "error", Error: errMsg})
 }

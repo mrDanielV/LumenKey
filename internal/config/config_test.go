@@ -16,7 +16,8 @@ const validKafkaJSON = `{
     "topic": "requests",
     "partitions": 3,
     "replication_factor": 1,
-    "group_id": "workers"
+    "group_id": "workers",
+    "write_timeout_seconds": 3
   }`
 
 // validRedisJSON — валидная секция redis.
@@ -224,6 +225,19 @@ func TestGetKafka(t *testing.T) {
 	if kafka.GroupID != "workers" {
 		t.Errorf("ожидали GroupID=workers, получили %q", kafka.GroupID)
 	}
+	if kafka.WTSeconds != 3 {
+		t.Errorf("ожидали WTSeconds=3, получили %d", kafka.WTSeconds)
+	}
+}
+
+// TestKafkaConfig_WriteTimeout — WTSeconds переводится в time.Duration.
+func TestKafkaConfig_WriteTimeout(t *testing.T) {
+	kafka := config.KafkaConfig{WTSeconds: 3}
+
+	const want = 3 * time.Second
+	if got := kafka.WriteTimeout(); got != want {
+		t.Errorf("ожидали WriteTimeout()=%v, получили %v", want, got)
+	}
 }
 
 // TestGetRedis — возвращает секцию redis из загруженного конфига.
@@ -309,35 +323,47 @@ func TestLoad_InvalidKafka(t *testing.T) {
 	}{
 		{
 			name:  "пустой bootstrap_servers",
-			kafka: `{"bootstrap_servers": [], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": [], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "пустой элемент bootstrap_servers",
-			kafka: `{"bootstrap_servers": ["kafka:29092", ""], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092", ""], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "пустой topic",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "пустой group_id",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": ""}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "partitions = 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "partitions < 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": -1, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": -1, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "replication_factor = 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 0, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 0, "group_id": "workers", "write_timeout_seconds": 3}`,
 		},
 		{
 			name:  "replication_factor < 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": -2, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": -2, "group_id": "workers", "write_timeout_seconds": 3}`,
+		},
+		{
+			name:  "write_timeout_seconds = 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 0}`,
+		},
+		{
+			name:  "write_timeout_seconds < 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": -3}`,
+		},
+		{
+			name:  "write_timeout_seconds отсутствует",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
 		},
 	}
 

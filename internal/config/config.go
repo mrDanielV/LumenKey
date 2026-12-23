@@ -43,6 +43,7 @@ type KafkaConfig struct {
 	Partitions        int      `json:"partitions"`
 	ReplicationFactor int      `json:"replication_factor"`
 	GroupID           string   `json:"group_id"`
+	WTSeconds         int      `json:"write_timeout_seconds"` // таймаут записи сообщения продюсером (сколько ждём ack от брокера)
 }
 
 // RedisConfig — настройки Redis (статусы задач, кэш, стриминг).
@@ -68,6 +69,11 @@ func (r RedisConfig) WriteTimeout() time.Duration {
 	return time.Duration(r.WTSeconds) * time.Second
 }
 
+// WriteTimeout возвращает таймаут записи сообщения продюсером (сколько ждём ack от брокера).
+func (k KafkaConfig) WriteTimeout() time.Duration {
+	return time.Duration(k.WTSeconds) * time.Second
+}
+
 // validate проверяет секцию kafka: обязательные поля и положительные числа.
 func (k KafkaConfig) validate() error {
 	if len(k.BootstrapServers) == 0 {
@@ -89,6 +95,9 @@ func (k KafkaConfig) validate() error {
 	}
 	if k.ReplicationFactor <= 0 {
 		return fmt.Errorf("kafka.replication_factor must be > 0, got %d", k.ReplicationFactor)
+	}
+	if k.WTSeconds <= 0 {
+		return fmt.Errorf("kafka.write_timeout_seconds must be > 0, got %d", k.WTSeconds)
 	}
 	return nil
 }

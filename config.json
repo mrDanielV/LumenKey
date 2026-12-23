@@ -23,7 +23,8 @@
     "topic": "requests",
     "partitions": 3,
     "replication_factor": 1,
-    "group_id": "workers"
+    "group_id": "workers",
+    "write_timeout_seconds": 3
   },
   "redis": {
     "addr": "redis:6379",
