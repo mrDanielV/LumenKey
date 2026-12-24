@@ -100,6 +100,17 @@ func (s *RedisStore) Get(ctx context.Context, taskID string) (Task, bool, error)
 	return Task{Status: entry.Status, Data: entry.Data, Error: entry.Error}, true, nil
 }
 
+// Ping проверяет доступность Redis командой PING. Используется при старте API,
+// чтобы не принимать запросы при недоступном хранилище статусов.
+// Метод не входит в интерфейс TaskStore: он нужен только конкретной реализации.
+func (s *RedisStore) Ping(ctx context.Context) error {
+	if err := s.client.Ping(ctx).Err(); err != nil {
+		log.Printf("store: ping redis: %v", err)
+		return fmt.Errorf("ping redis: %w", err)
+	}
+	return nil
+}
+
 // Close закрывает соединение с Redis. Повторный вызов безопасен и возвращает
 // тот же результат, что и первый.
 func (s *RedisStore) Close() error {

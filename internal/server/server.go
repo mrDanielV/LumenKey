@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -16,7 +17,8 @@ import (
 )
 
 // NewRouter собирает HTTP-роутер с маршрутами API и раздачей статики.
-func NewRouter(st store.TaskStore, prod *producer.Producer, cfg *config.Config) http.Handler {
+// prod — публикатор сообщений в очередь (Kafka), st — хранилище статусов (Redis).
+func NewRouter(st store.TaskStore, prod producer.MessageProducer, cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
 
 	// CORS middleware — настраиваем из конфига.
@@ -52,8 +54,9 @@ type generateResponse struct {
 	TaskID string `json:"task_id"`
 }
 
-// handleGenerate обрабатывает POST /api/generate.
-func handleGenerate(st store.TaskStore, prod *producer.Producer, cfg *config.Config) http.HandlerFunc {
+// handleGenerate обрабатывает POST /api/generate: принимает задачу, пишет
+// статус pending в хранилище и публикует сообщение в очередь (Kafka).
+func handleGenerate(st store.TaskStore, prod producer.MessageProducer, cfg *config.Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req generateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -69,21 +72,33 @@ func handleGenerate(st store.TaskStore, prod *producer.Producer, cfg *config.Con
 			return
 		}
 
-		// Пока используем модель по умолчанию из конфига.
-		modelCfg, err := cfg.GetDefaultModel()
-		if err != nil {
+		// Модель из конфига выбирает воркер, но API проверяет её наличие
+		// заранее: иначе задача попала бы в очередь и не смогла быть обработана.
+		if _, err := cfg.GetDefaultModel(); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "default model is not configured"})
 			return
 		}
 
+		// Сначала статус pending, затем публикация: воркер, получив сообщение,
+		// обязан найти запись о задаче в хранилище.
 		taskID := uuid.New().String()
 		if err := st.Set(r.Context(), taskID, store.Task{Status: "pending"}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save task status"})
 			return
 		}
 
-		// Асинхронно передаём задачу воркеру (на этапе 3 — публикация в Kafka).
-		prod.Submit(taskID, req.Prompt, req.APIKey, modelCfg)
+		// Публикация идёт с собственным таймаутом (kafka.write_timeout_seconds) и
+		// без привязки к отмене запроса (context.WithoutCancel): задача уже принята
+		// и pending записан, поэтому обрыв соединения клиентом не должен оставлять
+		// её без сообщения в очереди.
+		pubCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cfg.GetKafka().WriteTimeout())
+		defer cancel()
+
+		msg := producer.Message{TaskID: taskID, Prompt: req.Prompt, APIKey: req.APIKey}
+		if err := prod.Publish(pubCtx, msg); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to publish task"})
+			return
+		}
 
 		writeJSON(w, http.StatusAccepted, generateResponse{TaskID: taskID})
 	}

@@ -201,6 +201,40 @@ func TestRedisStore_NewFromConfig(t *testing.T) {
 	}
 }
 
+// TestRedisStore_Ping — доступный Redis отвечает на PING без ошибки.
+func TestRedisStore_Ping(t *testing.T) {
+	st, _ := newTestRedisStore(t)
+
+	if err := st.Ping(context.Background()); err != nil {
+		t.Errorf("ожидали отсутствие ошибки при Ping доступного Redis, получили %v", err)
+	}
+}
+
+// TestRedisStore_PingUnavailable — при недоступном Redis Ping возвращает ошибку,
+// чтобы API не стартовал без хранилища статусов.
+func TestRedisStore_PingUnavailable(t *testing.T) {
+	st, mr := newTestRedisStore(t)
+
+	// Гасим miniredis: имитируем недоступный Redis.
+	mr.Close()
+
+	if err := st.Ping(context.Background()); err == nil {
+		t.Errorf("ожидали ошибку при Ping недоступного Redis, получили nil")
+	}
+}
+
+// TestRedisStore_PingRespectsContext — Ping учитывает дедлайн контекста.
+func TestRedisStore_PingRespectsContext(t *testing.T) {
+	st, _ := newTestRedisStore(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := st.Ping(ctx); err == nil {
+		t.Errorf("ожидали ошибку при Ping с отменённым контекстом, получили nil")
+	}
+}
+
 // TestRedisStore_Close — Close без ошибки, повторный Close тоже безопасен.
 func TestRedisStore_Close(t *testing.T) {
 	mr := miniredis.RunT(t)
