@@ -102,6 +102,13 @@ services:
           --topic requests \
           --partitions 3 \
           --replication-factor 1
+        # Retention применяем через --alter: --create --if-not-exists не меняет
+        # конфиг уже существующего топика, а --alter идемпотентен.
+        # Значения синхронно с config.json → kafka.retention_ms / kafka.retention_bytes:
+        # 1 час и 1 ГБ на партицию (TTL статуса в Redis — тоже 1 час).
+        /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:29092 \
+          --entity-type topics --entity-name requests \
+          --alter --add-config retention.ms=3600000,retention.bytes=1073741824
 
   redis:
     image: redis:7-alpine

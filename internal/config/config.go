@@ -44,6 +44,13 @@ type KafkaConfig struct {
 	ReplicationFactor int      `json:"replication_factor"`
 	GroupID           string   `json:"group_id"`
 	WTSeconds         int      `json:"write_timeout_seconds"` // таймаут записи сообщения продюсером (сколько ждём ack от брокера)
+
+	// RetentionMs — время хранения сообщений в топике (retention.ms), миллисекунды.
+	// Применяется kafka-init (docker-compose); синхронно с redis.ttl_seconds (1 час).
+	RetentionMs int64 `json:"retention_ms"`
+	// RetentionBytes — предельный размер партиции топика (retention.bytes), байты.
+	// Применяется kafka-init (docker-compose).
+	RetentionBytes int64 `json:"retention_bytes"`
 }
 
 // RedisConfig — настройки Redis (статусы задач, кэш, стриминг).
@@ -98,6 +105,12 @@ func (k KafkaConfig) validate() error {
 	}
 	if k.WTSeconds <= 0 {
 		return fmt.Errorf("kafka.write_timeout_seconds must be > 0, got %d", k.WTSeconds)
+	}
+	if k.RetentionMs <= 0 {
+		return fmt.Errorf("kafka.retention_ms must be > 0, got %d", k.RetentionMs)
+	}
+	if k.RetentionBytes <= 0 {
+		return fmt.Errorf("kafka.retention_bytes must be > 0, got %d", k.RetentionBytes)
 	}
 	return nil
 }

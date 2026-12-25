@@ -135,7 +135,8 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 - **Docker**: `Dockerfile` multi-stage (`golang:1.26-alpine` → `alpine:3.20`), target'ы `worker`
   и `api` (`api` — последний stage = default для `docker build .`), exec-форма `CMD`;
   `docker-compose.yaml`: `api`, `worker`, `kafka` (`apache/kafka:3.9.0`), `kafka-init`
-  (создаёт топик `requests`: 3 партиции, RF=1), `redis` (`redis:7-alpine`), а также
+  (создаёт топик `requests`: 3 партиции, RF=1, и задаёт retention: 1 час / 1 ГБ на партицию),
+  `redis` (`redis:7-alpine`), а также
   `frontend`/`frontend-prod`; `depends_on` с `healthcheck` / `service_completed_successfully`.
 - **Тесты**: `config` 96.1%, `store` 100%, `server` 100%, `worker` 94.6%, `kafka` 92.3%,
   `producer` 86.7% (miniredis, моки Kafka writer/reader и AI API).
@@ -186,6 +187,10 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 ### Kafka (этап 3)
 - Топик `requests`: 3 партиции, replication factor 1, создаётся `kafka-init`
   (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`, продюсер `AllowAutoTopicCreation: false`).
+- Retention топика `requests`: `retention.ms` = `kafka.retention_ms` (3600000 — 1 час) и
+  `retention.bytes` = `kafka.retention_bytes` (1073741824 — 1 ГБ на партицию); синхронно с
+  Redis TTL (`redis.ttl_seconds` = 3600). Применяется `kafka-init` через
+  `kafka-configs.sh --alter --add-config` (идемпотентно, обновляет и существующий топик).
 - Ключ сообщения — `task_id` (`Balancer: Hash`, все сообщения задачи в одну партицию);
   значение — JSON `{task_id, prompt, api_key}`.
   - `api_key` в сообщении — **временно, до этапа 5** (авторизация/защищённое хранение ключей).

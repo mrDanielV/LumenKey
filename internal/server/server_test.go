@@ -370,7 +370,7 @@ func TestStatus_ErrorField(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 
 	// Data задан намеренно: при status="error" он не должен попасть в ответ.
-	task := store.Task{Status: "error", Data: "устаревший ответ", Error: "DeepSeek API error: 401"}
+	task := store.Task{Status: "error", Data: "устаревший ответ", Error: "AI API error: 401"}
 	if err := st.Set(context.Background(), "test-id", task); err != nil {
 		t.Fatalf("не удалось записать состояние задачи: %v", err)
 	}
@@ -388,8 +388,8 @@ func TestStatus_ErrorField(t *testing.T) {
 	if raw["status"] != "error" {
 		t.Errorf("ожидали status=error, получили %v", raw["status"])
 	}
-	if raw["error"] != "DeepSeek API error: 401" {
-		t.Errorf("ожидали error=%q, получили %v", "DeepSeek API error: 401", raw["error"])
+	if raw["error"] != "AI API error: 401" {
+		t.Errorf("ожидали error=%q, получили %v", "AI API error: 401", raw["error"])
 	}
 	if _, has := raw["data"]; has {
 		t.Errorf("ожидали отсутствие поля data при status=error, получили %v", raw["data"])

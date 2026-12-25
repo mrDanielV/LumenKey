@@ -124,7 +124,8 @@ worker: json.Unmarshal → w.Process(...) → POST к AI API → choices[0].mess
 
 3. **Kafka.** Продюсер пишет сообщение в топик `requests` с ключом `task_id`
    (`Balancer: Hash` → все сообщения задачи попадают в одну партицию). Топик создаёт
-   сервис `kafka-init`, продюсер его не создаёт (`AllowAutoTopicCreation: false`).
+   сервис `kafka-init` (он же применяет retention: 1 час / 1 ГБ на партицию), продюсер его не
+   создаёт (`AllowAutoTopicCreation: false`).
 
 4. **Worker (`internal/kafka` + `internal/worker`).**
    - `Consumer.Run` в цикле вызывает `FetchMessage(ctx)` (группа `workers`, `MaxWait` 1 с,
@@ -136,9 +137,9 @@ worker: json.Unmarshal → w.Process(...) → POST к AI API → choices[0].mess
          `Content-Type: application/json`, `Authorization: Bearer <api_key>`,
          тело `{model, messages:[{role:"user", content:prompt}]}`;
        - сеть/таймаут → статус `error` с текстом ошибки;
-       - статус ответа ≠ 200 → статус `error`, текст `DeepSeek API error: <code>`;
+       - статус ответа ≠ 200 → статус `error`, текст `AI API error: <code>`;
        - разбор `choices[0].message.content` → статус `done` с `data`;
-       - ошибка разбора / пустые `choices` → статус `error`, текст `failed to parse DeepSeek response`;
+       - ошибка разбора / пустые `choices` → статус `error`, текст `failed to parse AI response`;
        - запись статуса идёт с `context.WithoutCancel(ctx)` и таймаутом `redis.write_timeout_seconds`,
          поэтому финальный статус пишется даже после таймаута AI API;
        - `api_key` и промпт **не логируются**.
@@ -354,7 +355,7 @@ HTTP-контракт с этапа 1 не изменился; на этапе 3
   ```json
   { "status": "pending" }
   { "status": "done",  "data": "текст ответа" }
-  { "status": "error", "error": "DeepSeek API error: 401" }
+  { "status": "error", "error": "AI API error: 401" }
   ```
   (поле `data` — только при `done`; поле `error` — только при `error`; оба `omitempty`).
 - **Не найдено:** `404 Not Found`
@@ -386,6 +387,7 @@ type statusResponse struct {
 | Группа консюмера | `workers` (`kafka.group_id`) |
 | Гарантия доставки | at-least-once: ручной коммит (`CommitInterval: 0`) только после успешной обработки |
 | Продюсер | `RequiredAcks: RequireAll`, `Async: false` (синхронно ждём ack), `WriteTimeout: kafka.write_timeout_seconds` |
+| Retention | `retention.ms` = `kafka.retention_ms` (`3600000` — 1 час), `retention.bytes` = `kafka.retention_bytes` (`1073741824` — 1 ГБ на партицию); применяет `kafka-init`, синхронно с TTL статуса в Redis |
 
 Значение сообщения — JSON (`producer.Message`):
 
@@ -413,7 +415,7 @@ type statusResponse struct {
 Пример значения:
 
 ```json
-{ "status": "error", "error": "DeepSeek API error: 401" }
+{ "status": "error", "error": "AI API error: 401" }
 ```
 
 Отсутствие ключа (`redis.Nil`) трактуется как «задача не найдена» → `404` в HTTP API.
@@ -442,6 +444,8 @@ type statusResponse struct {
 | `kafka.replication_factor` | int | Фактор репликации (использует `kafka-init`). `1`. |
 | `kafka.group_id` | string | Группа консюмера воркера. `"workers"`. |
 | `kafka.write_timeout_seconds` | int | Таймаут публикации (ожидание ack брокера) в продюсере и в `handleGenerate`. `3`. |
+| `kafka.retention_ms` | int64 | Время хранения сообщений в топике (`retention.ms`), миллисекунды. Применяет `kafka-init` (`kafka-configs.sh --alter`). `3600000` (1 час) — синхронно с `redis.ttl_seconds`. |
+| `kafka.retention_bytes` | int64 | Предельный размер партиции топика (`retention.bytes`), байты. Применяет `kafka-init`. `1073741824` (1 ГБ на партицию). |
 | `redis.addr` | string | Адрес Redis. В compose — `"redis:6379"`. |
 | `redis.ttl_seconds` | int | TTL ключей `status:{task_id}`. `3600`. |
 | `redis.timeout_seconds` | int | Таймаут сетевых операций клиента Redis (dial/read/write) и `Ping` при старте. `3`. |
@@ -450,7 +454,7 @@ type statusResponse struct {
 **Валидация (`Config.validate`)** проверяет только секции `kafka` и `redis`: обязательные
 поля не пустые (`bootstrap_servers` — непустой список непустых строк, `topic`, `group_id`,
 `addr`), числа положительные (`partitions`, `replication_factor`, `write_timeout_seconds`,
-`ttl_seconds`, `timeout_seconds`). Ошибка → `validate config "...": ...` и остановка процесса.
+`retention_ms`, `retention_bytes`, `ttl_seconds`, `timeout_seconds`). Ошибка → `validate config "...": ...` и остановка процесса.
 
 Пример структуры:
 
@@ -469,7 +473,9 @@ type statusResponse struct {
     "partitions": 3,
     "replication_factor": 1,
     "group_id": "workers",
-    "write_timeout_seconds": 3
+    "write_timeout_seconds": 3,
+    "retention_ms": 3600000,
+    "retention_bytes": 1073741824
   },
   "redis": {
     "addr": "redis:6379",
@@ -512,7 +518,7 @@ type statusResponse struct {
 | `api` | `build: {context: ., target: api}` | `8080:8080` | HTTP API (`lumenkey-api`), `env_file: .env` |
 | `worker` | `build: {context: ., target: worker}` | — | Консюмер Kafka (`lumenkey-worker`), без healthcheck (нет HTTP-порта) |
 | `kafka` | `apache/kafka:3.9.0` (KRaft, один узел broker+controller) | `9092:9092` (хост), `kafka:29092` (внутри сети) | Брокер; `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`; healthcheck `kafka-broker-api-versions.sh` |
-| `kafka-init` | `apache/kafka:3.9.0` | — | `kafka-topics.sh --create --if-not-exists --topic requests --partitions 3 --replication-factor 1`, `restart: "no"` |
+| `kafka-init` | `apache/kafka:3.9.0` | — | `kafka-topics.sh --create --if-not-exists --topic requests --partitions 3 --replication-factor 1`, затем `kafka-configs.sh --alter --add-config retention.ms=3600000,retention.bytes=1073741824` (идемпотентно, обновляет и уже существующий топик), `restart: "no"` |
 | `redis` | `redis:7-alpine` | `6379:6379` | Хранилище статусов; healthcheck `redis-cli ping` |
 | `frontend` | `build: ./frontend` (dev) | `5173:5173` | Vite dev-сервер с HMR, volume `./frontend:/app` |
 | `frontend-prod` | `build: {context: ./frontend, dockerfile: Dockerfile.prod}` | `80:80` | Nginx: статика + прокси `/api/` → `api:8080` |
@@ -596,7 +602,7 @@ curl -s http://localhost:8080/api/status/<task_id>
 | `internal/store` | **100%** | `memoryStore`: Set/Get, перезапись, error-статус, Close, конкурентный доступ. `RedisStore` (miniredis): round-trip, формат ключа `status:{id}` и JSON, TTL, отсутствие ключа, недоступный Redis, битый JSON, `Ping` (успех/недоступный Redis/учёт контекста), идемпотентный `Close`, применение настроек `NewRedisStore`. |
 | `internal/server` | **100%** | `POST /api/generate`: валид, без ключа, без промпта, битый JSON, нет default-модели, ошибка `Set`, ошибка `Publish`, порядок `Set` → `Publish`, таймаут публикации. `GET /api/status`: 404, 200, `done` с `data`, `error`, ошибка `Get`. Моки `TaskStore`/`MessageProducer`, `httptest`. |
 | `internal/config` | **96.1%** | `Load` (валид/нет файла/битый JSON), геттеры и конвертеры (`GetModel`, `GetDefaultModel`, `GetKafka`, `GetRedis`, `TTL/Timeout/WriteTimeout`), валидация: отсутствие секций, пустые/некорректные `kafka` и `redis`. |
-| `internal/worker` | **94.6%** | `Process` на мок-сервере AI API: успех (`done` + `data`), таймаут, не-200 (текст `DeepSeek API error: <code>`), пустые `choices`, невалидный JSON ответа (`failed to parse DeepSeek response`), некорректный `baseURL`, ошибка записи статуса возвращается вызывающему. |
+| `internal/worker` | **94.6%** | `Process` на мок-сервере AI API: успех (`done` + `data`), таймаут, не-200 (текст `AI API error: <code>`), пустые `choices`, невалидный JSON ответа (`failed to parse AI response`), некорректный `baseURL`, ошибка записи статуса возвращается вызывающему. |
 | `internal/kafka` | **92.3%** | `Consumer.Run` на мок-reader'е: обработка сообщения и коммит, битый JSON (коммит без обработки), ошибка записи статуса (без коммита), retry при ошибке `FetchMessage`, выход по отменённому контексту, пропуск коммита при отменённом контексте, ошибка коммита не останавливает цикл, идемпотентный `Close`, применение конфига в `NewKafkaConsumer`. |
 | `internal/producer` | **86.7%** | `KafkaProducer.Publish` на мок-writer'е: ключ = `task_id`, JSON-значение, ошибка записи; идемпотентный `Close`, применение конфига в `NewKafkaProducer`. |
 | `cmd/api`, `cmd/worker` | 0% (нет юнит-тестов) | Точки входа проверялись сквозным сценарием в Docker (smoke + graceful shutdown). |

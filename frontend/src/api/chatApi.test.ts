@@ -87,13 +87,13 @@ describe('pollStatus', () => {
     const fetchMock = vi.mocked(fetch)
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ status: 'pending' }))
-      .mockResolvedValueOnce(jsonResponse({ status: 'error', error: 'DeepSeek API error: 401' }))
+      .mockResolvedValueOnce(jsonResponse({ status: 'error', error: 'AI API error: 401' }))
 
     const promise = pollStatus('task-2')
     await vi.advanceTimersByTimeAsync(1500)
     const result = await promise
 
-    expect(result).toEqual({ status: 'error', error: 'DeepSeek API error: 401' })
+    expect(result).toEqual({ status: 'error', error: 'AI API error: 401' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 

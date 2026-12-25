@@ -24,7 +24,9 @@
     "partitions": 3,
     "replication_factor": 1,
     "group_id": "workers",
-    "write_timeout_seconds": 3
+    "write_timeout_seconds": 3,
+    "retention_ms": 3600000,
+    "retention_bytes": 1073741824
   },
   "redis": {
     "addr": "redis:6379",

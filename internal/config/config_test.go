@@ -17,7 +17,9 @@ const validKafkaJSON = `{
     "partitions": 3,
     "replication_factor": 1,
     "group_id": "workers",
-    "write_timeout_seconds": 3
+    "write_timeout_seconds": 3,
+    "retention_ms": 3600000,
+    "retention_bytes": 1073741824
   }`
 
 // validRedisJSON — валидная секция redis.
@@ -228,6 +230,12 @@ func TestGetKafka(t *testing.T) {
 	if kafka.WTSeconds != 3 {
 		t.Errorf("ожидали WTSeconds=3, получили %d", kafka.WTSeconds)
 	}
+	if kafka.RetentionMs != 3600000 {
+		t.Errorf("ожидали RetentionMs=3600000, получили %d", kafka.RetentionMs)
+	}
+	if kafka.RetentionBytes != 1073741824 {
+		t.Errorf("ожидали RetentionBytes=1073741824, получили %d", kafka.RetentionBytes)
+	}
 }
 
 // TestKafkaConfig_WriteTimeout — WTSeconds переводится в time.Duration.
@@ -323,47 +331,71 @@ func TestLoad_InvalidKafka(t *testing.T) {
 	}{
 		{
 			name:  "пустой bootstrap_servers",
-			kafka: `{"bootstrap_servers": [], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": [], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "пустой элемент bootstrap_servers",
-			kafka: `{"bootstrap_servers": ["kafka:29092", ""], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092", ""], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "пустой topic",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "пустой group_id",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "partitions = 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 0, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "partitions < 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": -1, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": -1, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "replication_factor = 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 0, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 0, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "replication_factor < 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": -2, "group_id": "workers", "write_timeout_seconds": 3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": -2, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "write_timeout_seconds = 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 0}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 0, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "write_timeout_seconds < 0",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": -3}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": -3, "retention_ms": 3600000, "retention_bytes": 1073741824}`,
 		},
 		{
 			name:  "write_timeout_seconds отсутствует",
-			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers"}`,
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "retention_ms": 3600000, "retention_bytes": 1073741824}`,
+		},
+		{
+			name:  "retention_ms = 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 0, "retention_bytes": 1073741824}`,
+		},
+		{
+			name:  "retention_ms < 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": -1, "retention_bytes": 1073741824}`,
+		},
+		{
+			name:  "retention_ms отсутствует",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_bytes": 1073741824}`,
+		},
+		{
+			name:  "retention_bytes = 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": 0}`,
+		},
+		{
+			name:  "retention_bytes < 0",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000, "retention_bytes": -1024}`,
+		},
+		{
+			name:  "retention_bytes отсутствует",
+			kafka: `{"bootstrap_servers": ["kafka:29092"], "topic": "requests", "partitions": 3, "replication_factor": 1, "group_id": "workers", "write_timeout_seconds": 3, "retention_ms": 3600000}`,
 		},
 	}
 

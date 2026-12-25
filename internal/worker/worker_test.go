@@ -204,7 +204,7 @@ func TestProcess_EmptyChoices(t *testing.T) {
 	if task.Status != "error" {
 		t.Fatalf("ожидали Status=error, получили %q", task.Status)
 	}
-	const wantErr = "failed to parse DeepSeek response"
+	const wantErr = "failed to parse AI response"
 	if task.Error != wantErr {
 		t.Errorf("ожидали Error=%q, получили %q", wantErr, task.Error)
 	}

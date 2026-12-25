@@ -84,12 +84,12 @@ func TestMemoryStore_Overwrite(t *testing.T) {
 }
 
 // TestMemoryStore_ErrorStatus — проверяем сценарий с ошибкой.
-// Воркер при ошибке DeepSeek пишет Status="error" и текст в Error.
+// Воркер при ошибке AI пишет Status="error" и текст в Error.
 func TestMemoryStore_ErrorStatus(t *testing.T) {
 	st := store.NewMemoryStore()
 	ctx := context.Background()
 
-	if err := st.Set(ctx, "task-1", store.Task{Status: "error", Error: "DeepSeek API error: 401"}); err != nil {
+	if err := st.Set(ctx, "task-1", store.Task{Status: "error", Error: "AI API error: 401"}); err != nil {
 		t.Fatalf("ожидали отсутствие ошибки при записи, получили %v", err)
 	}
 
@@ -106,8 +106,8 @@ func TestMemoryStore_ErrorStatus(t *testing.T) {
 	if got.Data != "" {
 		t.Errorf("ожидали пустой Data при ошибке, получили %q", got.Data)
 	}
-	if got.Error != "DeepSeek API error: 401" {
-		t.Errorf("ожидали Error=%q, получили %q", "DeepSeek API error: 401", got.Error)
+	if got.Error != "AI API error: 401" {
+		t.Errorf("ожидали Error=%q, получили %q", "AI API error: 401", got.Error)
 	}
 }
 

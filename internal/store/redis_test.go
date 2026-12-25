@@ -41,7 +41,7 @@ func TestRedisStore_SetAndGetRoundTrip(t *testing.T) {
 	}{
 		{name: "pending", taskID: "task-pending", task: store.Task{Status: "pending"}},
 		{name: "done с data", taskID: "task-done", task: store.Task{Status: "done", Data: "ответ от ИИ"}},
-		{name: "error с error", taskID: "task-error", task: store.Task{Status: "error", Error: "DeepSeek API error: 401"}},
+		{name: "error с error", taskID: "task-error", task: store.Task{Status: "error", Error: "AI API error: 401"}},
 		{name: "data и error вместе", taskID: "task-both", task: store.Task{Status: "error", Data: "черновик", Error: "сбой"}},
 	}
 
