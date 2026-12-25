@@ -1,4 +1,4 @@
-// Package worker выполняет запросы к DeepSeek API и обновляет статус задач.
+// Package worker выполняет запросы к внешнему AI API и обновляет статус задач.
 package worker
 
 import (
@@ -13,13 +13,13 @@ import (
 	"lumenkey/internal/store"
 )
 
-// Worker обрабатывает задачи: вызывает DeepSeek API и пишет результат в хранилище.
+// Worker обрабатывает задачи: вызывает AI API и пишет результат в хранилище.
 type Worker struct {
 	store      store.TaskStore
 	httpClient *http.Client
 	timeout    time.Duration
 	// storeWriteTimeout — таймаут записи статуса в хранилище
-	// (redis.write_timeout_seconds). Не зависит от таймаута DeepSeek.
+	// (redis.write_timeout_seconds). Не зависит от таймаута AI API.
 	storeWriteTimeout time.Duration
 }
 
@@ -34,7 +34,7 @@ func NewWorker(store store.TaskStore, timeout, storeWriteTimeout time.Duration) 
 	}
 }
 
-// chatRequest — тело запроса к DeepSeek API.
+// chatRequest — тело запроса к AI API (OpenAI-совместимый формат).
 type chatRequest struct {
 	Model    string        `json:"model"`
 	Messages []chatMessage `json:"messages"`
@@ -46,7 +46,7 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
-// chatResponse — тело ответа DeepSeek API (используемые поля).
+// chatResponse — тело ответа AI API (используемые поля).
 type chatResponse struct {
 	Choices []struct {
 		Message struct {
@@ -55,9 +55,9 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
-// Process отправляет prompt в DeepSeek API и обновляет статус задачи.
+// Process отправляет prompt во внешний AI API и обновляет статус задачи.
 // apiKey никогда не логируется и не сохраняется.
-// Ошибки DeepSeek — штатный исход обработки (статус error) и ошибкой вызова не
+// Ошибки AI API — штатный исход обработки (статус error) и ошибкой вызова не
 // считаются; возвращается только сбой записи статуса в хранилище, чтобы консюмер
 // Kafka не коммитил сообщение и задача была обработана повторно (at-least-once).
 func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) error {
@@ -110,7 +110,7 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) error {
 // setStatus сохраняет состояние задачи в хранилище.
 // Контекст отвязывается от отмены и дедлайна ctx (context.WithoutCancel) и получает
 // собственный таймаут записи (redis.write_timeout_seconds): финальная запись статуса
-// должна пройти даже тогда, когда запрос к DeepSeek уже прерван по таймауту.
+// должна пройти даже тогда, когда запрос к AI API уже прерван по таймауту.
 // Возвращает ошибку записи, чтобы вызывающий (консюмер) мог не коммитить сообщение.
 func (w *Worker) setStatus(ctx context.Context, taskID string, task store.Task) error {
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.storeWriteTimeout)

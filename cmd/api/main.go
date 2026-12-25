@@ -46,7 +46,7 @@ func main() {
 	log.Printf("LumenKey API: Redis доступен (%s)", cfg.GetRedis().Addr)
 
 	// Продюсер публикует задачи в Kafka; обработкой занимается отдельный
-	// процесс воркера (cmd/worker), в API вызовов DeepSeek нет.
+	// процесс воркера (cmd/worker), в API вызовов AI API нет.
 	pub := producer.NewKafkaProducer(cfg.GetKafka())
 	router := server.NewRouter(st, pub, cfg)
 

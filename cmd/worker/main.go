@@ -1,5 +1,5 @@
 // Package main — точка входа воркера LumenKey (без HTTP).
-// Воркер читает запросы из Kafka, вызывает DeepSeek API и пишет статус в Redis.
+// Воркер читает запросы из Kafka, вызывает внешний AI API и пишет статус в Redis.
 package main
 
 import (
@@ -42,8 +42,8 @@ func main() {
 	}
 	log.Printf("LumenKey Worker: Redis доступен (%s)", cfg.GetRedis().Addr)
 
-	// Таймаут DeepSeek — ai.timeout_seconds; таймаут записи статуса —
-	// redis.write_timeout_seconds (не зависит от таймаута DeepSeek).
+	// Таймаут запроса к AI API — ai.timeout_seconds; таймаут записи статуса —
+	// redis.write_timeout_seconds (не зависит от таймаута AI API).
 	w := worker.NewWorker(
 		st,
 		time.Duration(cfg.AI.TimeoutSeconds)*time.Second,

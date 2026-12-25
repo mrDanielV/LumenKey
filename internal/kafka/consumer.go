@@ -48,7 +48,7 @@ type Consumer struct {
 	reader messageReader
 	worker *worker.Worker
 
-	// model и baseURL — модель DeepSeek и её endpoint для обработки сообщений
+	// model и baseURL — модель AI API и её endpoint для обработки сообщений
 	// (в Message их нет: контракт топика — task_id/prompt/api_key).
 	model   string
 	baseURL string
