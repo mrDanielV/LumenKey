@@ -8,23 +8,29 @@
 - Backend: Go (net/http + chi)
 - Frontend: React 19 + TypeScript + Vite (НЕ Next.js), Tailwind CSS v4,
   react-router-dom, react-markdown (+ remark-gfm, rehype-highlight)
-- Брокер: Kafka (приём запросов)
-- Кэш/стриминг: Redis (Pub/Sub + кэш сессий/данных)
+- Брокер: Kafka (приём запросов) — клиент `github.com/segmentio/kafka-go`
+- Кэш/статусы: Redis — клиент `github.com/redis/go-redis/v9`; в тестах — `github.com/alicebob/miniredis/v2`
 - БД: PostgreSQL
-- Транспорт UI↔API: SSE (НЕ WebSocket); на этапе 2 UI↔API — поллинг
-- AI: DeepSeek API (ключ пользователя)
+- Транспорт UI↔API: SSE (НЕ WebSocket); на этапах 2–3 UI↔API — поллинг
+- AI: DeepSeek API (ключ пользователя; вызывается только воркером)
 - Сборка: Docker, целевая ОС — Ubuntu (хост — Windows, VS Code)
 - Развёртывание: docker compose
+- Прочее: `github.com/go-chi/cors`, `github.com/google/uuid`
 
 ## Версии
 - go version go1.26.0
 - Docker-образ сборки: `golang:1.26-alpine` (builder), финальный образ: `alpine:3.20`
+- Бэкенд-образы: один `Dockerfile` (multi-stage) с target'ами `worker` и `api`; `api` — последний
+  stage (default для `docker build .`)
+- Инфраструктура (compose): `apache/kafka:3.9.0` (KRaft), `redis:7-alpine`
 - Frontend: React 19, TypeScript ~5.x/7.x (по lockfile), Vite 8, Tailwind CSS v4,
   Node 20 (`node:20-alpine`), `nginx:alpine` (prod), Vitest 5
 
-## Текущий этап: 1 (Сквозной срез) — ЗАВЕРШЁН
-Go-монолит, который принимает промпт в UI, асинхронно обрабатывает его через DeepSeek API
+## Этап 1 (Сквозной срез) — ЗАВЕРШЁН (историческая справка)
+Go-монолит, который принимает промпт в UI, асинхронно обрабатывает его через внешний AI API
 и возвращает результат в UI через поллинг. Всё упаковано в Docker (docker compose).
+На этапе 3 заменено: `memoryStore` → `RedisStore`, `producer.Submit` → `KafkaProducer.Publish`
+в топик `requests`, обработка вынесена в отдельный процесс `worker`.
 
 ### Реализовано
 - `cmd/api/main.go` — точка входа: `config.Load("config.json")` → `store.NewMemoryStore()` →
@@ -33,10 +39,12 @@ Go-монолит, который принимает промпт в UI, аси�
 - `internal/config` — загрузка `config.json` (`Load`), геттеры `GetServer`, `GetModel`, `GetDefaultModel`.
 - `internal/server` — роутер chi, хендлеры `POST /api/generate` и `GET /api/status/{task_id}`,
   раздача статики `/*` из `server.static_dir` через `http.FileServer`.
-- `internal/producer` — `Producer.Submit` запускает `go worker.Process(...)` (задел на Kafka).
-- `internal/worker` — `Worker.Process`: вызов DeepSeek API через `http.Client` + `context.WithTimeout`,
+- `internal/producer` — `Producer.Submit` запускает `go worker.Process(...)` (на этапе 3 заменено
+  на `MessageProducer`/`KafkaProducer`: публикация в топик `requests`).
+- `internal/worker` — `Worker.Process`: вызов AI API через `http.Client` + `context.WithTimeout`,
   парсинг `choices[0].message.content`, запись статуса `done`/`error`. Ключ API не логируется.
-- `internal/store` — `TaskStore` на `sync.RWMutex` + `map` (заглушка будущего Redis).
+- `internal/store` — `TaskStore` на `sync.RWMutex` + `map` (на этапе 3 основной реализацией стал
+  `RedisStore`; `memoryStore` оставлен для тестов).
 - `web/index.html` — форма ввода (ключ + промпт) и поллинг статуса каждые 1.5 сек.
 - `config.json` — конфигурация (порт, static_dir, модели, таймаут; задел на `cors_allowed_origins`).
 - `Dockerfile` (multi-stage: `golang:1.26-alpine` → `alpine:3.20`), `docker-compose.yaml` (сервис `api`, порт 8080, `env_file: .env`).
@@ -49,7 +57,7 @@ Go-монолит, который принимает промпт в UI, аси�
 - SSE-транспорт (сейчас — поллинг), балансировщик (Nginx/Traefik).
 - Тесты на `worker` (требуется мок-сервер DeepSeek) и `producer`.
 
-## Текущий этап: 2 (React UI + Docker) — ЗАВЕРШЁН
+## Этап 2 (React UI + Docker) — ЗАВЕРШЁН
 Отдельный React-фронтенд вместо статического `web/index.html`; чат-интерфейс с Markdown-рендерингом
 ответов; dev- и prod-режимы в Docker; тесты фронтенда на Vitest. Бэкенд-контракты API не менялись.
 
@@ -83,32 +91,112 @@ Go-монолит, который принимает промпт в UI, аси�
 ### Не реализовано / ограничения (этап 3+)
 - **Code-splitting** не сделан — бандл >500 kB (из-за react-markdown и зависимостей).
 - **Отмена поллинга при размонтировании** (AbortController/флаг) не реализована.
-- Kafka, Redis, PostgreSQL, SSE-транспорт, балансировщик (Nginx/Traefik) перед инстансами API.
+- Kafka, Redis — реализованы на этапе 3 (см. ниже).
+- PostgreSQL, SSE-транспорт, балансировщик (Nginx/Traefik) перед инстансами API.
 - Историю диалогов (`users`/`dialogs`/`messages`) и авторизацию (реальные `/login`, `/register`, `/settings`) — позже.
+
+## Текущий этап: 3 (Kafka + Redis) — ЗАВЕРШЁН
+Приём задачи и её обработка разнесены по двум процессам: `api` (HTTP) и `worker` (Kafka-консюмер).
+Очередь — Kafka (топик `requests`), статусы задач — Redis (`status:{task_id}`).
+HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не изменился; вызовов AI API в `api` нет.
+
+### Реализовано
+- **`cmd/api/main.go`**: `config.Load` → `store.NewRedisStore` + `Ping` → `producer.NewKafkaProducer` →
+  `server.NewRouter` → `http.Server` (`ReadTimeout` 5s, `WriteTimeout` = `kafka.write_timeout_seconds`+7s,
+  не меньше 10s, `IdleTimeout` 60s) → graceful shutdown по SIGINT/SIGTERM
+  (`srv.Shutdown` → `pub.Close` → `st.Close`).
+- **`cmd/worker/main.go`**: `config.Load` → `GetDefaultModel` → `RedisStore` + `Ping` →
+  `worker.NewWorker(st, ai.timeout_seconds, redis.write_timeout_seconds)` →
+  `kafka.NewKafkaConsumer(cfg.GetKafka(), w, model, baseURL)` → `cons.Run(ctx)`; без HTTP-порта.
+- **`internal/config`**: секции `kafka` (`bootstrap_servers`, `topic`, `partitions`,
+  `replication_factor`, `group_id`, `write_timeout_seconds`) и `redis` (`addr`, `ttl_seconds`,
+  `timeout_seconds`, `write_timeout_seconds`); валидация этих секций в `Config.validate`;
+  `GetKafka`, `GetRedis`, `RedisConfig.TTL/Timeout/WriteTimeout`, `KafkaConfig.WriteTimeout`.
+- **`internal/store`**: `TaskStore` (`Set`, `Get`, `Close`) + `Task`; `RedisStore` (`NewRedisStore`,
+  `NewRedisStoreWithClient`, ключ `status:{task_id}`, JSON `{status, data?, error?}`, TTL, `Ping`,
+  идемпотентный `Close`); `memoryStore` оставлен для тестов.
+- **`internal/producer`**: `Message {task_id, prompt, api_key}` + интерфейс `MessageProducer`
+  (`Publish`, `Close`); `KafkaProducer` (kafka-go): `Balancer: Hash` (ключ = `task_id`),
+  `RequiredAcks: RequireAll`, `Async: false`, `WriteTimeout`, `AllowAutoTopicCreation: false`.
+- **`internal/kafka`**: `Consumer` — чтение `requests` в группе `workers`, `StartOffset: FirstOffset`,
+  `CommitInterval: 0` (ручной коммит), at-least-once (коммит только после успешной обработки),
+  битый JSON логируется и коммитится, retry при ошибке `FetchMessage`, graceful shutdown по `ctx`,
+  идемпотентный `Close`.
+- **`internal/worker`**: `Process(...) error` — возвращает ошибку только при сбое записи статуса
+  (чтобы консюмер не коммитил сообщение); запись статуса идёт с `context.WithoutCancel` +
+  `redis.write_timeout_seconds`; ошибки AI API — штатный статус `error`.
+- **`internal/server`**: `handleGenerate` пишет `pending`, затем синхронно публикует в Kafka
+  (`context.WithoutCancel` + `kafka.write_timeout_seconds`); новые `500`:
+  `failed to save task status`, `failed to publish task`, `failed to load task status`.
+- **Docker**: `Dockerfile` multi-stage (`golang:1.26-alpine` → `alpine:3.20`), target'ы `worker`
+  и `api` (`api` — последний stage = default для `docker build .`), exec-форма `CMD`;
+  `docker-compose.yaml`: `api`, `worker`, `kafka` (`apache/kafka:3.9.0`), `kafka-init`
+  (создаёт топик `requests`: 3 партиции, RF=1), `redis` (`redis:7-alpine`), а также
+  `frontend`/`frontend-prod`; `depends_on` с `healthcheck` / `service_completed_successfully`.
+- **Тесты**: `config` 96.1%, `store` 100%, `server` 100%, `worker` 94.6%, `kafka` 92.3%,
+  `producer` 86.7% (miniredis, моки Kafka writer/reader и AI API).
+
+### Ограничения этапа 3
+- `FirstOffset` при отсутствии сохранённого оффсета у группы `workers` (грязный топик → повторная
+  обработка старых сообщений); в проде — `LastOffset`.
+- «Отравленная» задача при недоступном Redis: сообщение не коммитится → бесконечный redelivery, DLQ нет.
+- `api_key` едет в Kafka-сообщении в открытом виде — временно, до этапа 5.
+- `docker compose up -d` может вернуть код 1, если `kafka-init` уже завершён (`restart: "no"`).
+- Образы запускаются от root; у `worker` нет healthcheck.
+- Легаси `web/` остаётся в образе `api` (React-UI его не использует, в prod перекрыт Nginx).
+- Нет идемпотентности по `task_id`, ретраев продюсера и выбора модели на запрос (`params`).
+
+### Не реализовано (этап 4+)
+- PostgreSQL (`users`, `dialogs`, `messages`) и авторизация (реальные `/login`, `/register`, `/settings`).
+- SSE-транспорт (сейчас поллинг), балансировщик (Nginx/Traefik) перед инстансами API.
+- DLQ/ретраи очереди, `LastOffset` для прода, non-root в образах.
+- Фронтенд-техдолг: code-splitting, отмена поллинга при размонтировании.
 
 ## Жёсткие правила
 1. НЕ выходи за рамки этапа. Спорное — вынеси в "Вопросы" в конце ответа.
 2. НЕ меняй публичные контракты (эндпоинты, схемы Kafka-сообщений, ключи Redis) без явного согласования.
 3. Все секреты — через env. Никаких ключей в коде/репозитории.
-4. Любой внешний вызов (DeepSeek, Kafka, Redis, PG) — с таймаутом и обработкой ошибки.
-5. Код — минимально достаточный. Учебный проект: понятность > оптимизация.
+4. Любой внешний вызов (AI API, Kafka, Redis, PG) — с таймаутом и обработкой ошибки.
+5. Код — минимально достаточный. Понятность > оптимизация.
 6. Форматируй Go через gofmt, JS — по умолчанию ESLint (если настроен).
 7. Каждый этап завершается рабочим docker-compose up и проверяемым сценарием.
 8. Тесты обязательны для новых хендлеров/логики. Покрытие — не менее 60% для новых пакетов.
 
 ## Контракты (обновлять по мере развития)
-- POST /api/generate — принять {client_id?, prompt, params}, вернуть 202 {task_id}.
-  - Текущий этап: тело запроса — `{prompt, api_key}` (поля `client_id`/`params` появятся позже).
+
+### HTTP (этап 3: без изменений)
+- POST /api/generate — принять `{prompt, api_key}` (поля `client_id`/`params` появятся позже),
+  вернуть `202 {task_id}`.
+  - Порядок: валидация → проверка `default_model` → `Set(pending)` в Redis → `Publish` в Kafka → `202`.
+  - Ошибки: `400` (`invalid json` / `api_key is required` / `prompt is required`);
+    `500` (`default model is not configured` / `failed to save task status` / `failed to publish task`).
 - GET /api/status/{task_id} — вернуть статус `{status: "pending"|"done"|"error", data, error}`.
   - `statusResponse` содержит опциональное поле `error` (`json:"error,omitempty"`), заполняется при `status="error"`.
-  - `data` (omitempty) — текст ответа при `status="done"`; `404 {error: "task not found"}` для неизвестной задачи.
-- Конфигурация `config.json` — раздел `server` содержит `cors_allowed_origins`.
-  С этапа 2 middleware CORS реализован (`github.com/go-chi/cors`) и использует этот список
-  (для dev-фронта `["http://localhost:5173"]`). В prod за одним origin (Nginx) CORS не требуется.
-- Kafka topic: `requests` — сообщение {task_id, client_id, prompt, params}.
-- Redis:
-  - `status:{task_id}` — статус задачи (pending/done/error + data), TTL.
-  - `session:{session_id}` — сессия пользователя (TTL).
+  - `data` (omitempty) — текст ответа при `status="done"`; `404 {error: "task not found"}` для неизвестной задачи;
+    `500 {error: "failed to load task status"}` при сбое Redis.
+- Конфигурация `config.json` — разделы `server` (включая `cors_allowed_origins`), `ai`, `models`,
+  `default_model`, `kafka`, `redis`. CORS-middleware (`github.com/go-chi/cors`) использует
+  `server.cors_allowed_origins` (для dev-фронта `["http://localhost:5173"]`); в prod за одним
+  origin (Nginx) CORS не требуется.
+
+### Kafka (этап 3)
+- Топик `requests`: 3 партиции, replication factor 1, создаётся `kafka-init`
+  (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`, продюсер `AllowAutoTopicCreation: false`).
+- Ключ сообщения — `task_id` (`Balancer: Hash`, все сообщения задачи в одну партицию);
+  значение — JSON `{task_id, prompt, api_key}`.
+  - `api_key` в сообщении — **временно, до этапа 5** (авторизация/защищённое хранение ключей).
+- Продюсер: `RequiredAcks: RequireAll`, `Async: false` (ждём ack), таймаут `kafka.write_timeout_seconds`.
+- Консюмер: группа `workers` (`kafka.group_id`), `StartOffset: FirstOffset`, ручной коммит
+  (`CommitInterval: 0`), at-least-once: коммит только после успешной записи статуса;
+  битый JSON логируется и коммитится (отбрасывается).
+
+### Redis (этап 3)
+- `status:{task_id}` — JSON `{status, data?, error?}` (`omitempty`), TTL = `redis.ttl_seconds` (3600).
+  `pending` пишет `api`, `done`/`error` — `worker`; читает `api`. Отсутствие ключа → `404`.
+  Таймауты: `redis.timeout_seconds` (клиент), `redis.write_timeout_seconds` (запись статуса воркером).
+- `session:{session_id}` — сессия пользователя (TTL) — план (этап 4+).
+
+### Прочее (план, этап 4+)
 - PG: таблицы users, dialogs, messages (миграции — отдельным механизмом).
 
 ### Контракты фронтенда (этап 2)
