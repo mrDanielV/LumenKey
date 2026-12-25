@@ -90,18 +90,18 @@ func (w *Worker) Process(taskID, prompt, apiKey, model, baseURL string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("worker %s: DeepSeek API returned status %d", taskID, resp.StatusCode)
-		return w.setError(ctx, taskID, fmt.Sprintf("DeepSeek API error: %d", resp.StatusCode))
+		log.Printf("worker %s: AI API returned status %d", taskID, resp.StatusCode)
+		return w.setError(ctx, taskID, fmt.Sprintf("AI API error: %d", resp.StatusCode))
 	}
 
 	var parsed chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		log.Printf("worker %s: decode response: %v", taskID, err)
-		return w.setError(ctx, taskID, "failed to parse DeepSeek response")
+		return w.setError(ctx, taskID, "failed to parse AI response")
 	}
 	if len(parsed.Choices) == 0 {
 		log.Printf("worker %s: empty choices in response", taskID)
-		return w.setError(ctx, taskID, "failed to parse DeepSeek response")
+		return w.setError(ctx, taskID, "failed to parse AI response")
 	}
 
 	return w.setStatus(ctx, taskID, store.Task{Status: "done", Data: parsed.Choices[0].Message.Content})

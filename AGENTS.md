@@ -7,7 +7,8 @@
 ## Стек (зафиксирован)
 - Backend: Go (net/http + chi)
 - Frontend: React 19 + TypeScript + Vite (НЕ Next.js), Tailwind CSS v4,
-  react-router-dom, react-markdown (+ remark-gfm, rehype-highlight)
+  react-router-dom, react-markdown (+ remark-gfm, rehype-highlight); линтер — oxlint
+  (`frontend/.oxlintrc.json`, `npm run lint`; ESLint не используется)
 - Брокер: Kafka (приём запросов) — клиент `github.com/segmentio/kafka-go`
 - Кэш/статусы: Redis — клиент `github.com/redis/go-redis/v9`; в тестах — `github.com/alicebob/miniredis/v2`
 - БД: PostgreSQL
@@ -23,8 +24,11 @@
 - Бэкенд-образы: один `Dockerfile` (multi-stage) с target'ами `worker` и `api`; `api` — последний
   stage (default для `docker build .`)
 - Инфраструктура (compose): `apache/kafka:3.9.0` (KRaft), `redis:7-alpine`
-- Frontend: React 19, TypeScript ~5.x/7.x (по lockfile), Vite 8, Tailwind CSS v4,
-  Node 20 (`node:20-alpine`), `nginx:alpine` (prod), Vitest 5
+- Frontend: React 19, TypeScript 7.x (по lockfile: `~7.0.2`), Vite 8, Tailwind CSS v4,
+  Node 20 (`node:20-alpine`), `nginx:alpine` (prod), Vitest 5, линтер — oxlint
+- `@types/node` в `frontend/package.json` — `^26.x`, то есть новее рантайма `node:20-alpine`:
+  типы могут описывать API, которых на Node 20 нет; при использовании новых API Node
+  ориентироваться на `node:20-alpine`, а не на типы
 
 ## Этап 1 (Сквозной срез) — ЗАВЕРШЁН (историческая справка)
 Go-монолит, который принимает промпт в UI, асинхронно обрабатывает его через внешний AI API
@@ -158,7 +162,7 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 3. Все секреты — через env. Никаких ключей в коде/репозитории.
 4. Любой внешний вызов (AI API, Kafka, Redis, PG) — с таймаутом и обработкой ошибки.
 5. Код — минимально достаточный. Понятность > оптимизация.
-6. Форматируй Go через gofmt, JS — по умолчанию ESLint (если настроен).
+6. Форматируй Go через gofmt, JS/TS — oxlint (`npm run lint` в `frontend/`).
 7. Каждый этап завершается рабочим docker-compose up и проверяемым сценарием.
 8. Тесты обязательны для новых хендлеров/логики. Покрытие — не менее 60% для новых пакетов.
 
