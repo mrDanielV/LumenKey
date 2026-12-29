@@ -191,6 +191,11 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 - **Секция `smtp` опциональна** (`"smtp": {}` — задел, код отправки писем не пишется).
 - **Секция `postgres` в `config.json` опциональна для `config.Load`** — `api`/`worker` PostgreSQL
   не используют и без неё работают; частично заданная секция → ошибка валидации.
+- **`internal/users` (шаг 4):** `name` опционален (пустая строка допустима — фича, не обязаловка);
+  pre-check дубля email не делаем — источник истины unique-ограничение БД (`23505` → `ErrEmailTaken`);
+  `23503` → `ErrInvalidStyle`; `UpdateSettings` — **без транзакции** (ограничение);
+  `ModelRepository` в `UserService` не передаётся до этапа 5 (меньше зависимостей);
+  маппинг `pgconn.PgError` — в `internal/users`; тесты — ручные fake-структуры репозиториев.
 
 ### Сделано (шаг 1)
 - `proto/data.proto` — контракт `lumenkey.data.v1.DataService` (только методы этапа 4).
@@ -236,7 +241,34 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
   **Не удалять, не переделывать, не переносить** — он соответствует контракту Redis
   `session:{token}` → `user_id`.
 
-### Не реализовано (шаги 4+ этапа 4)
+### Сделано (шаг 4)
+- `internal/users` — доменный слой пользователей (без gRPC, без сессий, без HTTP):
+  - `errors.go`: доменные сентинелы `ErrInvalidEmail`, `ErrInvalidPassword` (пароль < 8),
+    `ErrEmailTaken`, `ErrInvalidCredentials` (неверный email или пароль — что именно, не раскрывается),
+    `ErrNotFound`, `ErrInvalidStyle`; сравнивать через `errors.Is`.
+  - `password.go`: `hashPassword(password) (string, error)` и `checkPassword(hash, password) bool`
+    поверх bcrypt **cost 12** (`bcryptCost = 12`); пароль и хэш не логируются.
+  - `service.go`: `UserService` + `NewUserService(users db.UserRepository, styles db.StyleRepository,
+    configs db.ConfigRepository) *UserService` — `Register`, `Authenticate`, `GetProfile`,
+    `UpdateSettings`. `ModelRepository` в `UserService` **не передаётся** (модели — этап 5).
+  - Валидация (`normalizeEmail`, `validatePassword`): email — обрезка пробелов по краям, не пустой,
+    ≤ 254 байт, `net/mail.ParseAddress` (адрес целиком, без display-name), в домене есть точка;
+    пароль — ≥ 8 байт (`ErrInvalidPassword`); `name` **опционален** — пустая строка допустима.
+  - Pre-check дубля email **не делаем**: источник истины — unique-ограничение БД; ошибка PostgreSQL
+    `23505` мапится в `ErrEmailTaken`, `23503` (FK `config.default_style_id` → `styles`) — в
+    `ErrInvalidStyle`. Маппинг `pgconn.PgError` (`pgErrorCode` через `errors.As`, работает и для
+    обёрнутых репозиторием ошибок) — здесь, в `internal/users`.
+  - `UpdateSettings` — **без транзакции** (ограничение этапа 4): `styles.GetByID` (нет → `ErrInvalidStyle`)
+    → `users.Update` (нет → `ErrNotFound`) → `configs.Upsert` (только если `defaultStyleID != nil`;
+    `nil` — стиль не меняется). Ошибка второго вызова возвращается вызывающему, но `name`/`about`
+    к этому моменту уже обновлены — частичное обновление возможно.
+  - Тесты: `fakes_test.go` — ручные fake-структуры `db.UserRepository` / `db.StyleRepository` /
+    `db.ConfigRepository` (без новых зависимостей); `service_test.go` (Register, Authenticate,
+    GetProfile, UpdateSettings — успех, валидация, `23505`/`23503`, ошибки БД, `nil`-стиль);
+    `password_test.go` (bcrypt cost 12, соль, несовпадение). Покрытие `internal/users` — 100%.
+- `go.mod`: `golang.org/x/crypto` переведён в прямые зависимости (bcrypt).
+
+### Не реализовано (шаги 5+ этапа 4)
 - Сервис `data-service` (gRPC-сервер) с запуском миграций при старте (подключение готового
   `internal/rediskeys` — шаги 5/8, см. «Сделано (шаг 3)»).
 - Аутентификация в `api`: эндпоинты register/login/logout, middleware сессии, cookie `session_id`;
@@ -308,6 +340,22 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 | `UpdateSettings` | `user_id`, `name`, `about`, `default_style_id` | — |
 
 Методы этапа 5 (`GetDialogContext`, `SaveMessage` и т.п.) в контракт не входят.
+
+### internal/users (этап 4, шаг 4)
+
+`NewUserService(users db.UserRepository, styles db.StyleRepository, configs db.ConfigRepository) *UserService`
+(пакет `lumenkey/internal/users`; `ModelRepository` не передаётся — этап 5):
+
+| Метод | Поведение |
+|-------|-----------|
+| `Register(ctx, email, password, name string) (uuid.UUID, error)` | валидация email/пароля → bcrypt cost 12 → `users.Create`; `23505` → `ErrEmailTaken` |
+| `Authenticate(ctx, email, password string) (*db.User, error)` | `users.GetByEmail` (нет → `ErrInvalidCredentials`) → bcrypt-сверка (не совпало → `ErrInvalidCredentials`) |
+| `GetProfile(ctx, userID uuid.UUID) (*db.User, error)` | `users.GetByID`; нет → `ErrNotFound` |
+| `UpdateSettings(ctx, userID uuid.UUID, name, about string, defaultStyleID *string) error` | `styles.GetByID` (нет → `ErrInvalidStyle`) → `users.Update` (нет → `ErrNotFound`) → `configs.Upsert` (только при `defaultStyleID != nil`); без транзакции |
+
+Доменные ошибки (сентинелы, `errors.Is`): `ErrInvalidEmail`, `ErrInvalidPassword`, `ErrEmailTaken`,
+`ErrInvalidCredentials`, `ErrNotFound`, `ErrInvalidStyle`. Прочие ошибки БД возвращаются обёрнутыми
+(`fmt.Errorf("...: %w", err)`), не маскируются под доменные. Пароль и хэш не логируются.
 
 ### PostgreSQL (этап 4)
 
