@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package lumenkey.data.v1;
+
+option go_package = "lumenkey/internal/pb;pb";
+
+// DataService — внутренний сервис данных LumenKey (этап 4: аутентификация + data-service).
+// Транспорт api ↔ data-service: gRPC без TLS (внутренняя docker-сеть).
+// Объявлены только методы этапа 4; методы этапа 5 (GetDialogContext, SaveMessage и т.п.)
+// здесь не объявляются.
+service DataService {
+  // Register — регистрация пользователя: email, password, name → user_id.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+
+  // Login — вход: email, password → token сессии, user_id.
+  rpc Login(LoginRequest) returns (LoginResponse);
+
+  // Logout — завершение сессии по токену (удаление ключа session:{token} в Redis).
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+
+  // GetProfile — профиль пользователя по user_id.
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+
+  // UpdateSettings — обновление настроек профиля (name, about, default_style_id).
+  rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse);
+}
+
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+  string name = 3;
+}
+
+message RegisterResponse {
+  string user_id = 1;
+}
+
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message LoginResponse {
+  string token = 1;
+  string user_id = 2;
+}
+
+message LogoutRequest {
+  string token = 1;
+}
+
+message LogoutResponse {}
+
+message GetProfileRequest {
+  string user_id = 1;
+}
+
+message GetProfileResponse {
+  string user_id = 1;
+  string email = 2;
+  string name = 3;
+  string about = 4;
+  bool email_verified = 5;
+  string default_style_id = 6;
+}
+
+message UpdateSettingsRequest {
+  string user_id = 1;
+  string name = 2;
+  string about = 3;
+  string default_style_id = 4;
+}
+
+message UpdateSettingsResponse {}

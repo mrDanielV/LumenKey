@@ -139,6 +139,9 @@ go test -cover ./...
 go vet ./...
 gofmt -l .          # пусто = форматирование в порядке
 
+# Генерация Go-кода из proto/data.proto (→ internal/pb/) — нужны protoc и protoc-gen-go[-grpc] в PATH
+make proto
+
 # Локальный запуск без Docker
 # Нужны доступные Kafka и Redis: в config.json адреса kafka:29092 и redis:6379 указывают
 # на docker-сеть, поэтому для запуска на хосте укажи localhost:9092 и localhost:6379

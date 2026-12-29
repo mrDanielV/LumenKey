@@ -99,7 +99,7 @@ Go-монолит, который принимает промпт в UI, аси�
 - PostgreSQL, SSE-транспорт, балансировщик (Nginx/Traefik) перед инстансами API.
 - Историю диалогов (`users`/`dialogs`/`messages`) и авторизацию (реальные `/login`, `/register`, `/settings`) — позже.
 
-## Текущий этап: 3 (Kafka + Redis) — ЗАВЕРШЁН
+## Этап 3 (Kafka + Redis) — ЗАВЕРШЁН
 Приём задачи и её обработка разнесены по двум процессам: `api` (HTTP) и `worker` (Kafka-консюмер).
 Очередь — Kafka (топик `requests`), статусы задач — Redis (`status:{task_id}`).
 HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не изменился; вызовов AI API в `api` нет.
@@ -157,6 +157,43 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 - DLQ/ретраи очереди, `LastOffset` для прода, non-root в образах.
 - Фронтенд-техдолг: code-splitting, отмена поллинга при размонтировании.
 
+## Текущий этап: 4 (Аутентификация + data-service) — В РАБОТЕ
+Аутентификация пользователей (регистрация / вход / выход, сессии в Redis, cookie `session_id`)
+и выделенный сервис данных `data-service` (PostgreSQL, gRPC-сервер). HTTP-контракты
+`/api/generate` и `/api/status/{task_id}` и Kafka-контракт не меняются.
+
+### Зафиксированные решения этапа 4
+- **Транспорт `api` ↔ `data-service`:** gRPC, **без TLS** (внутренняя docker-сеть).
+- **Пароли:** bcrypt, cost 12. Пароль и его хэш **никогда не логируются**.
+- **Сессии:** Redis, ключ `session:{token}` → `user_id`, TTL из `config.json` (7 дней).
+  Создаёт/удаляет сессию data-service (`Login`/`Logout`), `api` только читает (middleware).
+  Константы ключей — общий пакет `internal/rediskeys` (доступен обоим бинарям).
+- **Кука:** `session_id`, `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure=false` в dev
+  (Vite 5173), `Secure=true` в prod (Nginx) — по конфигу.
+- **`email_verified`:** поле `bool DEFAULT false` в БД. Верификация email — позже
+  (мини-этап 5x / этап 5): `Register` письмо не шлёт, флаг нигде не проверяется,
+  вход разрешён с `false`. Секция `smtp` в `config.json` — опциональная, пустая;
+  код отправки писем на этапе 4 не пишется.
+- **Таблица диалогов — `dialogs`** (не `topics`).
+- **ORM нет:** нативный SQL + `pgxpool`.
+- **Миграции:** golang-migrate, SQL в `migrations/`, запуск при старте data-service.
+- **gRPC-интерсепторы:** лог, таймаут, recover.
+- **API-ключ пользователя** (`models.key`) — AES-GCM с ключом из env, в открытом виде не
+  хранить. Поле заложить, реализация — этап 5.
+- **Kafka-контракт не меняется** (переход на `user_id` — этап 5). `worker`, Kafka-консьюмер
+  и вызовы AI API на этапе 4 не трогаются.
+
+### Сделано (шаг 1)
+- `proto/data.proto` — контракт `lumenkey.data.v1.DataService` (только методы этапа 4).
+- `internal/pb/data.pb.go`, `internal/pb/data_grpc.pb.go` — сгенерированный Go-код.
+- `Makefile` — цель `proto` (генерация: `protoc` + `protoc-gen-go` + `protoc-gen-go-grpc`).
+
+### Не реализовано (шаги 2+ этапа 4)
+- PostgreSQL, миграции `migrations/`, сервис `data-service` (gRPC-сервер), пакет `internal/rediskeys`.
+- Аутентификация в `api`: эндпоинты register/login/logout, middleware сессии, cookie `session_id`;
+  реальные страницы `/login`, `/register`, `/settings`.
+- Секция `smtp` и верификация email — позже (мини-этап 5x / этап 5).
+
 ## Жёсткие правила
 1. НЕ выходи за рамки этапа. Спорное — вынеси в "Вопросы" в конце ответа.
 2. НЕ меняй публичные контракты (эндпоинты, схемы Kafka-сообщений, ключи Redis) без явного согласования.
@@ -203,7 +240,24 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 - `status:{task_id}` — JSON `{status, data?, error?}` (`omitempty`), TTL = `redis.ttl_seconds` (3600).
   `pending` пишет `api`, `done`/`error` — `worker`; читает `api`. Отсутствие ключа → `404`.
   Таймауты: `redis.timeout_seconds` (клиент), `redis.write_timeout_seconds` (запись статуса воркером).
-- `session:{session_id}` — сессия пользователя (TTL) — план (этап 4+).
+- `session:{token}` → `user_id`, TTL из `config.json` (7 дней) — этап 4 (см. раздел «Текущий этап: 4»).
+  Пишет/удаляет `data-service`, читает `api` (middleware). Константы ключей — `internal/rediskeys`.
+
+### gRPC data-service (этап 4)
+
+Контракт — [`proto/data.proto`](proto/data.proto): пакет `lumenkey.data.v1`,
+`go_package = "lumenkey/internal/pb;pb"`, Go-код — `internal/pb/`. Транспорт — gRPC **без TLS**
+(внутренняя docker-сеть). Детали полей — в proto-файле.
+
+| Метод | Запрос | Ответ |
+|-------|--------|-------|
+| `Register` | `email`, `password`, `name` | `user_id` |
+| `Login` | `email`, `password` | `token`, `user_id` |
+| `Logout` | `token` | — |
+| `GetProfile` | `user_id` | `user_id`, `email`, `name`, `about`, `email_verified`, `default_style_id` |
+| `UpdateSettings` | `user_id`, `name`, `about`, `default_style_id` | — |
+
+Методы этапа 5 (`GetDialogContext`, `SaveMessage` и т.п.) в контракт не входят.
 
 ### Прочее (план, этап 4+)
 - PG: таблицы users, dialogs, messages (миграции — отдельным механизмом).
