@@ -7,7 +7,7 @@ const API_URL =
     ? 'http://localhost:8080'
     : import.meta.env.VITE_API_URL
 
-const POLL_INTERVAL_MS = 1500
+const POLL_INTERVAL_MS = 500
 const POLL_MAX_ATTEMPTS = 40
 
 export interface StatusResponse {
