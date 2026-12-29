@@ -167,7 +167,8 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 - **Пароли:** bcrypt, cost 12. Пароль и его хэш **никогда не логируются**.
 - **Сессии:** Redis, ключ `session:{token}` → `user_id`, TTL из `config.json` (7 дней).
   Создаёт/удаляет сессию data-service (`Login`/`Logout`), `api` только читает (middleware).
-  Константы ключей — общий пакет `internal/rediskeys` (доступен обоим бинарям).
+  Константы ключей — общий пакет `internal/rediskeys` (доступен обоим бинарям; создан авансом на
+  шаге 3, подключается на шагах 5/8, не удалять/не переделывать — см. «Сделано (шаг 3)»).
 - **Кука:** `session_id`, `HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure=false` в dev
   (Vite 5173), `Secure=true` в prod (Nginx) — по конфигу.
 - **`email_verified`:** поле `bool DEFAULT false` в БД. Верификация email — позже
@@ -228,9 +229,16 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
   - Тесты: `pool_test.go` (env, валидация, недоступный хост), `user_repo_test.go`,
     `style_repo_test.go`, `model_repo_test.go`, `config_repo_test.go` — pgxmock (regexp-матчинг SQL,
     проверка аргументов, маппинг строк, `ErrNotFound`); покрытие `internal/db` — 96.4%.
+- **`internal/rediskeys`** — создан «авансом» на шаге 3, сверх объёма шага; признан верным и
+  оставлен как есть: `SessionPrefix = "session:"` + `Session(token)` → `session:{token}`, тесты —
+  `rediskeys_test.go`. Фактическое использование — **шаги 5/8** (создание/удаление сессии в
+  `data-service`, чтение в middleware `api`); сейчас пакет не подключён ни одним бинарём.
+  **Не удалять, не переделывать, не переносить** — он соответствует контракту Redis
+  `session:{token}` → `user_id`.
 
-### Не реализовано (шаги 3+ этапа 4)
-- Сервис `data-service` (gRPC-сервер) с запуском миграций при старте, пакет `internal/rediskeys`.
+### Не реализовано (шаги 4+ этапа 4)
+- Сервис `data-service` (gRPC-сервер) с запуском миграций при старте (подключение готового
+  `internal/rediskeys` — шаги 5/8, см. «Сделано (шаг 3)»).
 - Аутентификация в `api`: эндпоинты register/login/logout, middleware сессии, cookie `session_id`;
   реальные страницы `/login`, `/register`, `/settings`.
 - Секция `smtp` и верификация email — позже (мини-этап 5x / этап 5).
@@ -282,7 +290,8 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
   `pending` пишет `api`, `done`/`error` — `worker`; читает `api`. Отсутствие ключа → `404`.
   Таймауты: `redis.timeout_seconds` (клиент), `redis.write_timeout_seconds` (запись статуса воркером).
 - `session:{token}` → `user_id`, TTL из `config.json` (7 дней) — этап 4 (см. раздел «Текущий этап: 4»).
-  Пишет/удаляет `data-service`, читает `api` (middleware). Константы ключей — `internal/rediskeys`.
+  Пишет/удаляет `data-service`, читает `api` (middleware). Константы ключей — `internal/rediskeys`
+  (`SessionPrefix`/`Session`; пакет создан авансом на шаге 3, подключение — шаги 5/8).
 
 ### gRPC data-service (этап 4)
 
