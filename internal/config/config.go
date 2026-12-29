@@ -10,12 +10,13 @@ import (
 
 // Config — корневая структура конфигурации.
 type Config struct {
-	Server       ServerConfig  `json:"server"`
-	AI           AIConfig      `json:"ai"`
-	Models       []ModelConfig `json:"models"`
-	DefaultModel string        `json:"default_model"`
-	Kafka        KafkaConfig   `json:"kafka"`
-	Redis        RedisConfig   `json:"redis"`
+	Server       ServerConfig   `json:"server"`
+	AI           AIConfig       `json:"ai"`
+	Models       []ModelConfig  `json:"models"`
+	DefaultModel string         `json:"default_model"`
+	Kafka        KafkaConfig    `json:"kafka"`
+	Redis        RedisConfig    `json:"redis"`
+	Postgres     PostgresConfig `json:"postgres"`
 }
 
 // ServerConfig — настройки HTTP-сервера.
@@ -23,6 +24,9 @@ type ServerConfig struct {
 	Port               string   `json:"port"`
 	StaticDir          string   `json:"static_dir"`
 	CORSAllowedOrigins []string `json:"cors_allowed_origins"`
+	// CookieSecure — флаг Secure у cookie session_id: false в dev (Vite, http),
+	// true в prod (Nginx, https). Задаётся конфигом.
+	CookieSecure bool `json:"cookie_secure"`
 }
 
 // AIConfig — настройки взаимодействия с AI.
@@ -79,6 +83,39 @@ func (r RedisConfig) WriteTimeout() time.Duration {
 // WriteTimeout возвращает таймаут записи сообщения продюсером (сколько ждём ack от брокера).
 func (k KafkaConfig) WriteTimeout() time.Duration {
 	return time.Duration(k.WTSeconds) * time.Second
+}
+
+// PostgresConfig — настройки подключения к PostgreSQL (использует data-service).
+// Секция опциональна: api и worker PostgreSQL не используют и без неё работают.
+// Учётные данные в config.json не хранятся — только в env (POSTGRES_USER, POSTGRES_PASSWORD).
+type PostgresConfig struct {
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	DB      string `json:"db"`
+	SSLMode string `json:"sslmode"`
+}
+
+// IsSet сообщает, задана ли секция postgres в конфиге (заполнено хотя бы одно поле).
+func (p PostgresConfig) IsSet() bool {
+	return p.Host != "" || p.Port != 0 || p.DB != "" || p.SSLMode != ""
+}
+
+// validate проверяет секцию postgres, если она задана. Секция опциональна,
+// поэтому отсутствие секции ошибкой не считается.
+func (p PostgresConfig) validate() error {
+	if !p.IsSet() {
+		return nil
+	}
+	if p.Host == "" {
+		return fmt.Errorf("postgres.host is empty")
+	}
+	if p.Port <= 0 || p.Port > 65535 {
+		return fmt.Errorf("postgres.port must be in 1..65535, got %d", p.Port)
+	}
+	if p.DB == "" {
+		return fmt.Errorf("postgres.db is empty")
+	}
+	return nil
 }
 
 // validate проверяет секцию kafka: обязательные поля и положительные числа.
@@ -156,7 +193,10 @@ func (c *Config) validate() error {
 	if err := c.Kafka.validate(); err != nil {
 		return err
 	}
-	return c.Redis.validate()
+	if err := c.Redis.validate(); err != nil {
+		return err
+	}
+	return c.Postgres.validate()
 }
 
 // GetServer возвращает настройки сервера.
@@ -190,4 +230,10 @@ func (c *Config) GetKafka() KafkaConfig {
 // GetRedis возвращает настройки Redis.
 func (c *Config) GetRedis() RedisConfig {
 	return c.Redis
+}
+
+// GetPostgres возвращает настройки PostgreSQL (использует data-service).
+// Секция опциональна: если её нет в config.json, вернётся пустая структура (IsSet() == false).
+func (c *Config) GetPostgres() PostgresConfig {
+	return c.Postgres
 }

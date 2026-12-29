@@ -182,14 +182,55 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
   хранить. Поле заложить, реализация — этап 5.
 - **Kafka-контракт не меняется** (переход на `user_id` — этап 5). `worker`, Kafka-консьюмер
   и вызовы AI API на этапе 4 не трогаются.
+- **Справочник моделей — в `config.json`** (seed моделей в БД не делаем); таблица `models` в БД —
+  пользовательские связки «пользователь + модель» (`user_id`, `model_code`,
+  `UNIQUE (user_id, model_code)`), `models.id` — UUID.
+- **Стили:** `styles.id` — текстовый PK (`neutral` / `formal` / `friendly`), `dialogs.model_code` — строка.
+- **`server.cookie_secure`** в `config.json`: `false` в dev, `true` в prod.
+- **Секция `smtp` опциональна** (`"smtp": {}` — задел, код отправки писем не пишется).
+- **Секция `postgres` в `config.json` опциональна для `config.Load`** — `api`/`worker` PostgreSQL
+  не используют и без неё работают; частично заданная секция → ошибка валидации.
 
 ### Сделано (шаг 1)
 - `proto/data.proto` — контракт `lumenkey.data.v1.DataService` (только методы этапа 4).
 - `internal/pb/data.pb.go`, `internal/pb/data_grpc.pb.go` — сгенерированный Go-код.
 - `Makefile` — цель `proto` (генерация: `protoc` + `protoc-gen-go` + `protoc-gen-go-grpc`).
 
-### Не реализовано (шаги 2+ этапа 4)
-- PostgreSQL, миграции `migrations/`, сервис `data-service` (gRPC-сервер), пакет `internal/rediskeys`.
+### Сделано (шаг 2)
+- `docker-compose.yaml` — сервис `postgres` (`postgres:16-alpine`, `env_file: .env`, порт `5432`,
+  том `pgdata`, healthcheck `pg_isready`, `restart: unless-stopped`), том `pgdata` в `volumes`.
+- `.env.example` — шаблон `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB` (`.env` в `.gitignore`).
+- `migrations/`: `0001_init.{up,down}.sql` (расширение `citext` + 6 таблиц) и
+  `0002_seed.{up,down}.sql` (сид `styles`, идемпотентный).
+- `config.json`: секции `postgres` (`host`/`port`/`db`/`sslmode`), `smtp: {}`, `server.cookie_secure: false`.
+- `internal/config`: `PostgresConfig` (+ `IsSet`, `GetPostgres`, опциональная валидация),
+  `ServerConfig.CookieSecure`; тесты на опциональность секции, валидацию и `cookie_secure`.
+
+### Сделано (шаг 3)
+- `internal/db` — слой доступа к данным `data-service` на нативном SQL (ORM нет):
+  - `pool.go`: `NewPool(ctx, cfg config.PostgresConfig)` — DSN из секции `postgres`
+    (`host`/`port`/`db`/`sslmode`) + env `POSTGRES_USER`/`POSTGRES_PASSWORD` (пустые → ошибка,
+    пароль не логируется и не попадает в текст ошибок), `pgxpool.New` → `Ping` с таймаутом 3 с
+    (при ошибке пул закрывается). Интерфейс `Querier` (`Query`/`QueryRow`/`Exec`) — общий для
+    репозиториев, его реализуют `*pgxpool.Pool` (прод) и `pgxmock.PgxPoolIface` (тесты).
+  - `errors.go`: `ErrNotFound` (сентинел, сравнивать через `errors.Is`), `wrapNotFound`
+    (`pgx.ErrNoRows` → `ErrNotFound`, прочие ошибки — как есть).
+  - `user_repo.go`: `User` + `UserRepository` / `NewUserRepository` — `Create` (возвращает `id`),
+    `GetByEmail`, `GetByID`, `Update` (`name`/`about`, 0 строк → `ErrNotFound`).
+  - `style_repo.go`: `Style` + `StyleRepository` / `NewStyleRepository` — `GetByID`, `List`.
+  - `model_repo.go`: `UserModel` (`Key *string`, `StyleID *string`) + `ModelRepository` /
+    `NewModelRepository` — `GetByUserAndCode`, `Upsert` (`ON CONFLICT (user_id, model_code)`), `ListByUser`.
+  - `config_repo.go`: `UserConfig` (`DefaultStyleID *string`) + `ConfigRepository` /
+    `NewConfigRepository` — `GetByUser`, `Upsert` (`ON CONFLICT (user_id)`).
+  - Зависимости: `github.com/jackc/pgx/v5 v5.7.4` (pgxpool) и `github.com/pashagolub/pgxmock/v4 v4.9.0`
+    (тесты). pgx зафиксирован на v5.7.4: pgxmock v4.9.0 (последний релиз) не реализует методы
+    `Rows.TypeMap` и `BatchResults.Tx`, добавленные в pgx позже (с v5.12.0 не собирается).
+  - Тесты: `pool_test.go` (env, валидация, недоступный хост), `user_repo_test.go`,
+    `style_repo_test.go`, `model_repo_test.go`, `config_repo_test.go` — pgxmock (regexp-матчинг SQL,
+    проверка аргументов, маппинг строк, `ErrNotFound`); покрытие `internal/db` — 96.4%.
+
+### Не реализовано (шаги 3+ этапа 4)
+- Сервис `data-service` (gRPC-сервер) с запуском миграций при старте, пакет `internal/rediskeys`.
 - Аутентификация в `api`: эндпоинты register/login/logout, middleware сессии, cookie `session_id`;
   реальные страницы `/login`, `/register`, `/settings`.
 - Секция `smtp` и верификация email — позже (мини-этап 5x / этап 5).
@@ -259,8 +300,47 @@ HTTP-контракт (`/api/generate`, `/api/status/{task_id}`) не измен
 
 Методы этапа 5 (`GetDialogContext`, `SaveMessage` и т.п.) в контракт не входят.
 
-### Прочее (план, этап 4+)
-- PG: таблицы users, dialogs, messages (миграции — отдельным механизмом).
+### PostgreSQL (этап 4)
+
+Сервис `postgres` в `docker-compose.yaml`: образ `postgres:16-alpine`, том `pgdata:/var/lib/postgresql/data`,
+порт `5432:5432` (dev-отладка), healthcheck `pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}`
+(interval 5s, timeout 3s, retries 10), `restart: unless-stopped`.
+Учётные данные — только из `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`; шаблон — `.env.example`),
+в `config.json` пароля нет.
+
+Подключение — секция `postgres` в `config.json`: `host` (`postgres`), `port` (5432), `db` (`lumenkey`),
+`sslmode` (`disable`). **Секция опциональна**: `config.Load` не падает, если её нет
+(`api`/`worker` PostgreSQL не используют); если секция задана частично — ошибка валидации.
+Пользователь/пароль в DSN берутся из env `POSTGRES_USER`/`POSTGRES_PASSWORD` (шаг 6).
+
+Миграции — `migrations/` (golang-migrate, применяет `data-service` при старте — шаг 6):
+
+- `0001_init.up.sql` / `0001_init.down.sql` — расширение `citext`, таблицы `users`, `styles`, `models`,
+  `config`, `dialogs`, `messages`; down сносит таблицы в обратном порядке и удаляет `citext`.
+- `0002_seed.up.sql` / `0002_seed.down.sql` — сид `styles` (`neutral`, `formal`, `friendly`)
+  через `ON CONFLICT (id) DO NOTHING` (идемпотентно).
+- `0003_indexes.up.sql` / `0003_indexes.down.sql` — индексы под будущие тяжёлые запросы (этап 5):
+  `idx_dialogs_user_created (user_id, created_at DESC)` — диалоги пользователя (свежие сверху),
+  `idx_messages_dialog_created (dialog_id, created_at ASC)` — лента сообщений диалога (по порядку);
+  `models(user_id)` отдельно не индексируется — покрыт префиксом `user_id` из
+  `UNIQUE (user_id, model_code)`.
+
+Схема (детали — в SQL):
+
+- `users`: `id UUID PK DEFAULT gen_random_uuid()`, `email CITEXT UNIQUE NOT NULL` (регистр не важен),
+  `password_hash`, `name`/`about` (пустые строки по умолчанию), `email_verified DEFAULT false`,
+  `created_at`/`updated_at TIMESTAMPTZ DEFAULT now()`.
+- `styles`: `id TEXT PK` (`neutral` / `formal` / `friendly`), `name`, `directive`.
+- `models`: `id UUID PK`, `user_id` → `users` (`ON DELETE CASCADE`), `key` — **nullable**, шифрованный
+  AES-GCM (в открытом виде не хранить; реализация — этап 5), `model_code`, `ai_name`,
+  `style_id` → `styles`, `UNIQUE (user_id, model_code)`.
+- `config`: `user_id UUID PK` → `users` (`ON DELETE CASCADE`), `default_style_id` → `styles`.
+- `dialogs`: `id UUID PK`, `user_id` → `users` (`ON DELETE CASCADE`), `title`, `model_code` (строка),
+  `style_id` → `styles`, `tokens INTEGER DEFAULT 0`, `created_at`.
+- `messages`: `id UUID PK`, `dialog_id` → `dialogs` (`ON DELETE CASCADE`), `author`, `text`, `created_at`.
+
+Справочник моделей — в `config.json` (seed моделей в БД **не делаем**); таблица `models` в БД —
+пользовательские связки «пользователь + модель».
 
 ### Контракты фронтенда (этап 2)
 - **API-клиент** `frontend/src/api/chatApi.ts`:

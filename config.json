@@ -2,7 +2,8 @@
   "server": {
     "port": "8080",
     "static_dir": "web",
-    "cors_allowed_origins": ["http://localhost:5173"]
+    "cors_allowed_origins": ["http://localhost:5173"],
+    "cookie_secure": false
   },
   "ai": {
     "timeout_seconds": 30
@@ -33,5 +34,12 @@
     "ttl_seconds": 3600,
     "timeout_seconds": 3,
     "write_timeout_seconds": 5
-  }
+  },
+  "postgres": {
+    "host": "postgres",
+    "port": 5432,
+    "db": "lumenkey",
+    "sslmode": "disable"
+  },
+  "smtp": {}
 }

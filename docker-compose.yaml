@@ -122,3 +122,25 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
+
+  # PostgreSQL для data-service (этап 4). Учётные данные — только из .env
+  # (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB); в config.json их нет.
+  # Миграции из ./migrations применяет сам data-service при старте (шаг 6).
+  postgres:
+    image: postgres:16-alpine
+    container_name: lumenkey-postgres
+    env_file:
+      - .env
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

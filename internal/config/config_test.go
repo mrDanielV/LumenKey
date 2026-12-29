@@ -458,3 +458,183 @@ func TestLoad_InvalidRedis(t *testing.T) {
 		})
 	}
 }
+
+// validPostgresJSON — валидная секция postgres.
+const validPostgresJSON = `{
+    "host": "postgres",
+    "port": 5432,
+    "db": "lumenkey",
+    "sslmode": "disable"
+  }`
+
+// buildConfigWithPostgresJSON собирает валидный конфиг с подставленной секцией postgres.
+func buildConfigWithPostgresJSON(postgres string) string {
+	return `{
+  "server": {
+    "port": "8080",
+    "static_dir": "web"
+  },
+  "ai": {
+    "timeout_seconds": 30
+  },
+  "models": [
+    {
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com/chat/completions"
+    }
+  ],
+  "default_model": "deepseek-chat",
+  "kafka": ` + validKafkaJSON + `,
+  "redis": ` + validRedisJSON + `,
+  "postgres": ` + postgres + `
+}`
+}
+
+// TestLoad_PostgresOptional — секция postgres опциональна: без неё конфиг грузится
+// (api и worker PostgreSQL не используют).
+func TestLoad_PostgresOptional(t *testing.T) {
+	path := writeTempConfig(t, validConfigJSON)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки без секции postgres, получили %v", err)
+	}
+
+	postgres := cfg.GetPostgres()
+	if postgres.IsSet() {
+		t.Errorf("ожидали IsSet()=false без секции postgres, получили true (%+v)", postgres)
+	}
+	if postgres.Host != "" || postgres.Port != 0 || postgres.DB != "" {
+		t.Errorf("ожидали пустую секцию postgres, получили %+v", postgres)
+	}
+}
+
+// TestGetPostgres — возвращает секцию postgres из загруженного конфига.
+func TestGetPostgres(t *testing.T) {
+	path := writeTempConfig(t, buildConfigWithPostgresJSON(validPostgresJSON))
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки при загрузке конфига, получили %v", err)
+	}
+
+	postgres := cfg.GetPostgres()
+	if postgres.Host != "postgres" {
+		t.Errorf("ожидали Host=postgres, получили %q", postgres.Host)
+	}
+	if postgres.Port != 5432 {
+		t.Errorf("ожидали Port=5432, получили %d", postgres.Port)
+	}
+	if postgres.DB != "lumenkey" {
+		t.Errorf("ожидали DB=lumenkey, получили %q", postgres.DB)
+	}
+	if postgres.SSLMode != "disable" {
+		t.Errorf("ожидали SSLMode=disable, получили %q", postgres.SSLMode)
+	}
+	if !postgres.IsSet() {
+		t.Errorf("ожидали IsSet()=true для заданной секции postgres")
+	}
+}
+
+// TestPostgresConfig_IsSet — IsSet ложен только для полностью пустой секции.
+func TestPostgresConfig_IsSet(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  config.PostgresConfig
+		want bool
+	}{
+		{name: "пустая секция", cfg: config.PostgresConfig{}, want: false},
+		{name: "только host", cfg: config.PostgresConfig{Host: "postgres"}, want: true},
+		{name: "только port", cfg: config.PostgresConfig{Port: 5432}, want: true},
+		{name: "только db", cfg: config.PostgresConfig{DB: "lumenkey"}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.IsSet(); got != tt.want {
+				t.Errorf("ожидали IsSet()=%v, получили %v", tt.want, got)
+			}
+		})
+	}
+}
+
+// TestLoad_InvalidPostgres — частично заданная или некорректная секция postgres
+// приводит к ошибке.
+func TestLoad_InvalidPostgres(t *testing.T) {
+	tests := []struct {
+		name     string
+		postgres string
+	}{
+		{
+			name:     "пустой host",
+			postgres: `{"host": "", "port": 5432, "db": "lumenkey"}`,
+		},
+		{
+			name:     "port = 0",
+			postgres: `{"host": "postgres", "port": 0, "db": "lumenkey"}`,
+		},
+		{
+			name:     "port < 0",
+			postgres: `{"host": "postgres", "port": -5432, "db": "lumenkey"}`,
+		},
+		{
+			name:     "port > 65535",
+			postgres: `{"host": "postgres", "port": 70000, "db": "lumenkey"}`,
+		},
+		{
+			name:     "пустой db",
+			postgres: `{"host": "postgres", "port": 5432, "db": ""}`,
+		},
+		{
+			name:     "задан только port (host и db отсутствуют)",
+			postgres: `{"port": 5432}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeTempConfig(t, buildConfigWithPostgresJSON(tt.postgres))
+
+			_, err := config.Load(path)
+			if err == nil {
+				t.Fatalf("ожидали ошибку для некорректной секции postgres, получили nil")
+			}
+		})
+	}
+}
+
+// TestLoad_CookieSecure — server.cookie_secure читается из конфига (по умолчанию false).
+func TestLoad_CookieSecure(t *testing.T) {
+	path := writeTempConfig(t, `{
+  "server": {
+    "port": "8080",
+    "static_dir": "web",
+    "cookie_secure": true
+  },
+  "ai": {
+    "timeout_seconds": 30
+  },
+  "models": [],
+  "default_model": "deepseek-chat",
+  "kafka": `+validKafkaJSON+`,
+  "redis": `+validRedisJSON+`
+}`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки при загрузке конфига, получили %v", err)
+	}
+	if !cfg.GetServer().CookieSecure {
+		t.Errorf("ожидали Server.CookieSecure=true, получили false")
+	}
+
+	defaultPath := writeTempConfig(t, validConfigJSON)
+	defaultCfg, err := config.Load(defaultPath)
+	if err != nil {
+		t.Fatalf("ожидали отсутствие ошибки при загрузке конфига, получили %v", err)
+	}
+	if defaultCfg.GetServer().CookieSecure {
+		t.Errorf("ожидали Server.CookieSecure=false по умолчанию, получили true")
+	}
+}
+

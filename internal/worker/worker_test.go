@@ -184,7 +184,7 @@ func TestProcess_NonOKStatus(t *testing.T) {
 	if task.Status != "error" {
 		t.Fatalf("ожидали Status=error, получили %q", task.Status)
 	}
-	const wantErr = "DeepSeek API error: 401"
+	const wantErr = "AI API error: 401"
 	if task.Error != wantErr {
 		t.Errorf("ожидали Error=%q, получили %q", wantErr, task.Error)
 	}
@@ -224,7 +224,7 @@ func TestProcess_InvalidJSONResponse(t *testing.T) {
 	if task.Status != "error" {
 		t.Fatalf("ожидали Status=error, получили %q", task.Status)
 	}
-	if !strings.Contains(task.Error, "failed to parse DeepSeek response") {
+	if !strings.Contains(task.Error, "failed to parse AI response") {
 		t.Errorf("ожидали ошибку разбора ответа, получили %q", task.Error)
 	}
 }
